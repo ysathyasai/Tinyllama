@@ -84,7 +84,11 @@ echo "=== FULL AUTOMATED INSTALL: proot-distro + Debian + Ollama + TinyLlama ===
 
 install_proot_distro
 install_debian
-setup_inside_debian
+setup_inside_debian || {
+    status=$?
+    printf 'Error: Debian setup did not complete (exit %s).\n' "$status" >&2
+    exit "$status"
+}
 
 echo "=== ✅ ALL DONE! ==="
 echo "TinyLlama is installed and ready to run inside Debian."
