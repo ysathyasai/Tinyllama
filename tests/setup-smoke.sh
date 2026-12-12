@@ -31,7 +31,7 @@ case "$1:${2:-}" in
   login:debian)
     printf '%s\n' "login:debian" >>"$TINY_TEST_TRACE"
     if [[ $TINY_TEST_DISTRO == check-login ]]; then
-      [[ $# -eq 9 && $2 == debian && $3 == -- && $4 == bash && $5 == -c && -n $6 && $7 == tinyllama-setup && $8 == full && $9 == no ]] || exit 98
+      [[ $# -eq 10 && $2 == debian && $3 == -- && $4 == bash && $5 == -c && -n $6 && $7 == tinyllama-setup && $8 == full && $9 == no && -z ${10} ]] || exit 98
       # Validate the string as shell source without executing its commands.
       bash -n -c "$6" || exit 99
     fi
@@ -91,7 +91,7 @@ case "$*" in
 esac
 FAKE
 cp "$work/bin/apt" "$work/bin/pkg"
-for command in bash mktemp rm tail; do
+for command in bash mktemp rm sha256sum tail; do
   ln -s "/usr/bin/$command" "$work/bin/$command"
 done
 cat >"$work/bin/curl" <<'FAKE'
@@ -164,7 +164,7 @@ run_setup() {
   local guest=$1 login_status=$2 expected=$3 expected_trace=$4 actual=0
   shift 4
   case "$guest" in
-    guest-update-fails|guest-install-fails|guest-download-fails|guest-installer-fails|guest-missing-binary|guest-empty-download|guest-literal-tmp)
+    guest-update-fails|guest-install-fails|guest-download-fails|guest-installer-fails|guest-missing-binary|guest-empty-download|guest-literal-tmp|guest-pinned-good|guest-pinned-wrong)
       set -- "$@" --allow-upstream-installer
       ;;
   esac
@@ -205,7 +205,7 @@ list_failed() {
     ! grep -q 'ALL DONE' "$work/output"
 }
 
-printf '%s\n' '1..41'
+printf '%s\n' '1..44'
 check 1 'Debian setup failure propagates without claiming success' setup_failed
 check 2 'Successful setup retains the completion instructions' setup_succeeded
 check 3 'Modern lookup installs Debian when only a different alias exists' run_setup modern-missing 0 0 $'install:debian\nlogin:debian'
@@ -382,7 +382,32 @@ guest_env_is_not_expanded_by_host() {
 guest_source_is_literal() {
   grep -Fq "guest_script <<'DEBIAN_SETUP'" "$script" &&
     grep -Fxq 'ARCH=$(dpkg --print-architecture) || exit 1' "$script" &&
-    grep -Fq 'bash -c "$guest_script" tinyllama-setup "$1" "$2"' "$script"
+    grep -Fq 'bash -c "$guest_script" tinyllama-setup "$1" "$2" "$3"' "$script"
 }
 check 40 'Guest staging uses its own temporary path with spaces and dollar signs' guest_env_is_not_expanded_by_host
 check 41 'The Debian guest program is collected as literal shell source' guest_source_is_literal
+fixture_sha=$(printf '%s\n' 'synthetic placeholder, not a script' | sha256sum)
+fixture_sha=${fixture_sha%% *}
+verify_matched_installer() {
+  run_setup guest-pinned-good 0 1 $'login:debian\napt-get:update --error-on=any\napt-get:install -y curl\ninstaller:fixture' \
+    "--installer-sha256=${fixture_sha^^}" &&
+    grep -Fq 'did not leave an Ollama executable on PATH' "$work/output"
+}
+verify_mismatched_installer() {
+  run_setup guest-pinned-wrong 0 1 $'login:debian\napt-get:update --error-on=any\napt-get:install -y curl' \
+    "--installer-sha256=$(printf '%064d' 0)" &&
+    grep -Fq 'installer SHA-256 does not match' "$work/output"
+}
+validate_installer_hash_args() {
+  local actual=0 option
+  for option in '--installer-sha256=fake' "--installer-sha256=$fixture_sha"; do
+    : >"$work/trace"
+    actual=0
+    env -i HOME="$work/home" PATH="$work/inert" TINY_TEST_TRACE="$work/trace" \
+      /usr/bin/bash "$script" "$option" >"$work/output" 2>&1 || actual=$?
+    [[ $actual -eq 2 && ! -s "$work/trace" ]] && grep -Fq 'Error:' "$work/output" || return 1
+  done
+}
+check 42 'A matching explicitly approved installer SHA-256 permits execution' verify_matched_installer
+check 43 'An installer SHA-256 mismatch prevents execution and cleans up' verify_mismatched_installer
+check 44 'Malformed or unapproved installer digests fail before setup' validate_installer_hash_args
