@@ -92,6 +92,10 @@ setup_inside_debian() {
         if type -P ollama >/dev/null 2>&1; then
             echo 'Using Ollama already installed on PATH.'
         else
+            if [[ \"\$2\" != yes ]]; then
+                echo 'Ollama is missing. Install it yourself or review https://ollama.com/install.sh and rerun with --allow-upstream-installer.' >&2
+                exit 1
+            fi
             echo 'Refreshing Debian package lists...'
             apt-get update --error-on=any || {
                 status=\$?
@@ -213,7 +217,7 @@ setup_inside_debian() {
         echo '✅ TinyLlama is installed inside Debian and ready to use!'
         echo 'You can now run inference using:'
         echo '   ollama run tinyllama'
-    " tinyllama-setup "$1"
+    " tinyllama-setup "$1" "$2"
 }
 
 check_host() {
@@ -236,38 +240,48 @@ check_host() {
 
 usage() {
     printf '%s\n' \
-        'Usage: bash full_ollama_setup.sh [-h|--help|--check|--install-only]' \
+        'Usage: bash full_ollama_setup.sh [-h|--help|--check] or [--install-only] [--allow-upstream-installer]' \
         '' \
         'Without arguments, set up Debian, Ollama, and TinyLlama in 64-bit ARM Termux.' \
         'Setup may install packages and download the model using the internet.' \
         'An existing Ollama executable and cached TinyLlama model are reused.' \
         '  -h, --help  Show these instructions without doing any setup.' \
         '      --check Check host prerequisites without installing or downloading anything.' \
-        '      --install-only Prepare Debian and Ollama but do not start a server or download TinyLlama.'
+        '      --install-only Prepare Debian and Ollama but do not start a server or download TinyLlama.' \
+        '      --allow-upstream-installer Allow downloading and running the official unpinned script if Ollama is missing.'
 }
 
 # MAIN SCRIPT
 setup_mode=full
+allow_upstream_installer=no
 if (( $# == 1 )) && [[ "$1" == -h || "$1" == --help ]]; then
     usage
     exit 0
 elif (( $# == 1 )) && [[ "$1" == --check ]]; then
     check_host
     exit "$?"
-elif (( $# == 1 )) && [[ "$1" == --install-only ]]; then
-    setup_mode=install-only
-elif (( $# != 0 )); then
+fi
+
+for option in "$@"; do
+    case "$option" in
+        --install-only)
+            if [[ "$setup_mode" == full ]]; then setup_mode=install-only; continue; fi
+            ;;
+        --allow-upstream-installer)
+            if [[ "$allow_upstream_installer" == no ]]; then allow_upstream_installer=yes; continue; fi
+            ;;
+    esac
     echo 'Error: Unexpected setup arguments.' >&2
     usage >&2
     exit 2
-fi
+done
 
 echo "=== TinyLlama setup ($setup_mode) ==="
 
 check_termux_architecture || exit "$?"
 install_proot_distro
 install_debian || exit "$?"
-setup_inside_debian "$setup_mode" || {
+setup_inside_debian "$setup_mode" "$allow_upstream_installer" || {
     status=$?
     printf 'Error: Debian setup did not complete (exit %s).\n' "$status" >&2
     exit "$status"
