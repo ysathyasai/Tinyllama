@@ -78,7 +78,7 @@ install_debian() {
 
 # Function: Setup Ollama + TinyLlama inside Debian
 setup_inside_debian() {
-    echo "Starting Debian to install Ollama and TinyLlama..."
+    echo "Starting Debian to prepare Ollama..."
 
     # All setup commands run inside the guest; keep Termux's temp directory out of it.
     proot-distro login "$DISTRO_NAME" -- bash -c "
@@ -126,6 +126,11 @@ setup_inside_debian() {
                 echo 'Error: The installer did not leave an Ollama executable on PATH.' >&2
                 exit 1
             fi
+        fi
+
+        if [[ \"\$1\" == install-only ]]; then
+            echo 'Ollama is available. Server startup and the TinyLlama download were skipped.'
+            exit 0
         fi
 
         # Keep both the setup client and any new server on the same local endpoint.
@@ -208,7 +213,7 @@ setup_inside_debian() {
         echo '✅ TinyLlama is installed inside Debian and ready to use!'
         echo 'You can now run inference using:'
         echo '   ollama run tinyllama'
-    "
+    " tinyllama-setup "$1"
 }
 
 check_host() {
@@ -231,38 +236,47 @@ check_host() {
 
 usage() {
     printf '%s\n' \
-        'Usage: bash full_ollama_setup.sh [-h|--help|--check]' \
+        'Usage: bash full_ollama_setup.sh [-h|--help|--check|--install-only]' \
         '' \
         'Without arguments, set up Debian, Ollama, and TinyLlama in 64-bit ARM Termux.' \
         'Setup may install packages and download the model using the internet.' \
         'An existing Ollama executable and cached TinyLlama model are reused.' \
         '  -h, --help  Show these instructions without doing any setup.' \
-        '      --check Check host prerequisites without installing or downloading anything.'
+        '      --check Check host prerequisites without installing or downloading anything.' \
+        '      --install-only Prepare Debian and Ollama but do not start a server or download TinyLlama.'
 }
 
 # MAIN SCRIPT
+setup_mode=full
 if (( $# == 1 )) && [[ "$1" == -h || "$1" == --help ]]; then
     usage
     exit 0
 elif (( $# == 1 )) && [[ "$1" == --check ]]; then
     check_host
     exit "$?"
+elif (( $# == 1 )) && [[ "$1" == --install-only ]]; then
+    setup_mode=install-only
 elif (( $# != 0 )); then
     echo 'Error: Unexpected setup arguments.' >&2
     usage >&2
     exit 2
 fi
 
-echo "=== FULL AUTOMATED INSTALL: proot-distro + Debian + Ollama + TinyLlama ==="
+echo "=== TinyLlama setup ($setup_mode) ==="
 
 check_termux_architecture || exit "$?"
 install_proot_distro
 install_debian || exit "$?"
-setup_inside_debian || {
+setup_inside_debian "$setup_mode" || {
     status=$?
     printf 'Error: Debian setup did not complete (exit %s).\n' "$status" >&2
     exit "$status"
 }
+
+if [[ "$setup_mode" == install-only ]]; then
+    echo "Debian and Ollama are ready. Run setup without --install-only when you want to prepare TinyLlama."
+    exit 0
+fi
 
 echo "=== ✅ ALL DONE! ==="
 echo "TinyLlama is installed and ready to run inside Debian."

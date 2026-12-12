@@ -31,7 +31,7 @@ case "$1:${2:-}" in
   login:debian)
     printf '%s\n' "login:debian" >>"$TINY_TEST_TRACE"
     if [[ $TINY_TEST_DISTRO == check-login ]]; then
-      [[ $# -eq 6 && $2 == debian && $3 == -- && $4 == bash && $5 == -c && -n $6 ]] || exit 98
+      [[ $# -eq 8 && $2 == debian && $3 == -- && $4 == bash && $5 == -c && -n $6 && $7 == tinyllama-setup && $8 == full ]] || exit 98
       # Validate the string as shell source without executing its commands.
       bash -n -c "$6" || exit 99
     fi
@@ -40,7 +40,7 @@ case "$1:${2:-}" in
       if [[ $TINY_TEST_DISTRO == guest-existing || $TINY_TEST_DISTRO == guest-delayed || $TINY_TEST_DISTRO == guest-never || $TINY_TEST_DISTRO == guest-cached || $TINY_TEST_DISTRO == guest-other-tag ]]; then
         guest_path="${TINY_TEST_TRACE%/*}/fixture-local/bin:$guest_path"
       fi
-      TINY_TEST_IN_GUEST=1 PATH="$guest_path" /usr/bin/bash -c "$6"
+      TINY_TEST_IN_GUEST=1 PATH="$guest_path" /usr/bin/bash -c "$6" "${@:7}"
       exit $?
     fi
     exit "$TINY_TEST_LOGIN_STATUS"
@@ -157,11 +157,12 @@ find "$work/bin" "$work/fixture-local/bin" -type f -exec chmod +x {} +
 
 run_setup() {
   local guest=$1 login_status=$2 expected=$3 expected_trace=$4 actual=0
+  shift 4
   : >"$work/trace"
   rm -f -- "$work/poll-count" "$work/server-start" "$work/server-stop"
   env -i HOME="$work/home" TMPDIR="$work/staging" PREFIX="$work/prefix" PATH="$work/bin:/usr/bin:/bin" \
     OLLAMA_HOST=192.0.2.50:9999 TINY_TEST_DISTRO="$guest" TINY_TEST_TRACE="$work/trace" TINY_TEST_LOGIN_STATUS="$login_status" \
-    bash "$script" >"$work/output" 2>&1 || actual=$?
+    bash "$script" "$@" >"$work/output" 2>&1 || actual=$?
   test "$actual" -eq "$expected" && test "$(cat "$work/trace")" = "$expected_trace" &&
     test -z "$(find "$work/staging" -mindepth 1 -print -quit)"
 }
@@ -194,7 +195,7 @@ list_failed() {
     ! grep -q 'ALL DONE' "$work/output"
 }
 
-printf '%s\n' '1..28'
+printf '%s\n' '1..30'
 check 1 'Debian setup failure propagates without claiming success' setup_failed
 check 2 'Successful setup retains the completion instructions' setup_succeeded
 check 3 'Modern lookup installs Debian when only a different alias exists' run_setup modern-missing 0 0 $'install:debian\nlogin:debian'
@@ -307,3 +308,11 @@ run_host_check() {
 check 26 'Host check reports existing PRoot-Distro without running it' run_host_check present 0 'available on PATH'
 check 27 'Host check identifies when pkg can install missing PRoot-Distro' run_host_check bootstrap 0 'full setup can install it with pkg'
 check 28 'Host check fails if neither setup prerequisite is available' run_host_check missing 1 'Neither proot-distro nor the Termux pkg command was found'
+install_only_never_starts_server() {
+  run_setup guest-existing 0 0 login:debian --install-only &&
+    grep -Fq 'Server startup and the TinyLlama download were skipped' "$work/output" &&
+    ! grep -Fq 'TinyLlama is installed' "$work/output" &&
+    test ! -e "$work/server-start" && test ! -e "$work/server-stop"
+}
+check 29 'Install-only never starts the service or pulls the model' install_only_never_starts_server
+check 30 'Install-only still stops on an Ollama installer failure' run_setup guest-installer-fails 0 44 $'login:debian\napt-get:update --error-on=any\napt-get:install -y curl\ninstaller:fixture' --install-only
