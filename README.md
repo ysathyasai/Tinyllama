@@ -1,82 +1,59 @@
-# TinyLlama Setup Script
+# TinyLlama on Android with Termux
 
-This repository contains an automated setup script to install **proot-distro**, **Debian**, **Ollama**, and the **TinyLlama model** on Android (using Termux). The script handles everything from installing dependencies to downloading the TinyLlama model.
+Run a small text model locally through Ollama in an arm64 Debian guest. This is the setup from [my TinyLlama-on-Termux experiment](https://medium.com/@ysathyasai/my-phone-was-melting-oh-wait-its-just-tiny-llama-running-in-termux-22b632e88efd), updated with a repeatable install and offline smoke checks.
 
----
+## Before you start
 
-### Explanation:
-- `curl`: Fetches the script from GitHub.
-- `-f`: Fails silently if the HTTP request fails.
-- `-s`: Runs in silent mode to suppress unnecessary output.
-- `-L`: Follows redirects if any.
-- The `| bash` part pipes the fetched script directly into the Bash interpreter for execution.
+- Use 64-bit ARM Termux with its APT-based package manager. `dpkg --print-architecture` should report `aarch64` in Termux; Debian uses `arm64`.
+- You need internet for the first setup and space for Debian, Ollama and the model. Ollama lists [`tinyllama:latest`](https://ollama.com/library/tinyllama/tags) at about **638 MB** at the time of writing. That is the model download, not the total disk or RAM requirement. Prefer Wi‑Fi for the first setup.
+- Android shared-storage permission is not needed for this text-only workflow. The script uses the Termux and Debian files already accessible to their own processes.
 
-## Installation and Usage
+## 1. Review and run the setup
 
-### Pre-requisites
-- Termux installed on your Android device.
-- Internet connection.
-
----
-
-### Steps to Install
-
-Run the following command in your Termux terminal:
+From **Termux**, with Git and Bash installed, check out this tested revision. Downloading and reviewing the script is separate from running it:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ysathyasai/Tinyllama/main/full_ollama_setup.sh | bash
+git clone --no-checkout https://github.com/ysathyasai/Tinyllama.git
+cd Tinyllama
+git switch --detach 2901057fc604e7ce5412e4f7b2fe9ead2eee063d
+bash -n full_ollama_setup.sh
+cat full_ollama_setup.sh
 ```
 
-This command will:
-1. Install `proot-distro` (if not already installed).
-2. Install Debian (if not already installed).
-3. Set up Ollama and download the TinyLlama model inside Debian.
+If you’re comfortable with the changes it makes, run:
 
----
+```bash
+bash full_ollama_setup.sh
+```
 
-### After Running the Installation Script
+The script installs PRoot-Distro and Debian if needed. If Ollama is missing, it downloads and runs the [upstream Ollama installer](https://docs.ollama.com/linux#install) inside Debian. The Git commit above pins this repository’s wrapper, not the upstream installer or the model tag. Setup reuses an existing Ollama binary and skips the model download when the exact local tag is present.
 
-Once the installation is complete, follow these steps to use TinyLlama:
+## 2. Run the cached model
 
-1. **Start Debian**:
-   ```bash
-   proot-distro login debian
-   ```
+If there isn’t already a local Ollama server, start one in a **Debian** session and leave it running:
 
-2. **Start the Ollama server**:
-   ```bash
-   ollama serve
-   ```
+```bash
+proot-distro login debian
+OLLAMA_HOST=127.0.0.1:11434 ollama serve
+```
 
-3. **Run the TinyLlama model** in a new terminal window:
-   ```bash
-   ollama run tinyllama
-   ```
+In a second Termux session, enter the same Debian guest. Check for `tinyllama:latest` in the local list before running it:
 
----
+```bash
+proot-distro login debian
+export OLLAMA_HOST=127.0.0.1:11434
+ollama list
+ollama run tinyllama
+```
 
-## Troubleshooting
+After the model is cached, local text inference does not require internet. If the list command cannot connect, check the server terminal. If the list works but the model is missing, finish the online setup before attempting offline inference. Exit the model with `/bye`; stop a foreground server you started with Ctrl+C in its own terminal. Setup stops its own temporary server when it finishes and leaves an already-running one alone.
 
-If you encounter any issues:
-- Ensure Termux has storage permissions (`termux-setup-storage`).
-- Check that your device is 64-bit ARM (`aarch64`).
-- Restart the installation process if needed.
+## Verify changes without a model or phone
 
----
+```bash
+bash tests/setup-smoke.sh
+```
 
-## Repository Contents
+The [Bash fixture tests](tests/setup-smoke.sh) use fake package, network, PRoot-Distro and Ollama commands. They cover installer control flow; they do not prove installation or performance on a physical Android device.
 
-- **`full_ollama_setup.sh`**: The main setup script.
-- **`.gitignore`**: Excludes unnecessary or sensitive files.
-
----
-
-## License
-
-This project is licensed under the MIT License. See the `LICENSE` file for details.
-
----
-
-## Contributing
-
-Feel free to raise issues or submit pull requests to improve the script.
+[MIT license](LICENSE)

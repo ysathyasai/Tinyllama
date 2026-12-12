@@ -194,7 +194,7 @@ list_failed() {
     ! grep -q 'ALL DONE' "$work/output"
 }
 
-printf '%s\n' '1..22'
+printf '%s\n' '1..23'
 check 1 'Debian setup failure propagates without claiming success' setup_failed
 check 2 'Successful setup retains the completion instructions' setup_succeeded
 check 3 'Modern lookup installs Debian when only a different alias exists' run_setup modern-missing 0 0 $'install:debian\nlogin:debian'
@@ -244,3 +244,14 @@ check 20 'An existing ready Ollama server is left untouched' existing_server_unc
 check 21 'Cached TinyLlama skips the model download' run_setup guest-cached 0 0 $'login:debian\nready-check:1'
 grep -Fq 'already available locally; skipping the download' "$work/output"
 check 22 'A different model or tag does not satisfy the TinyLlama check' run_setup guest-other-tag 0 0 $'login:debian\nready-check:1\nollama:pull tinyllama'
+quickstart_is_reviewable() {
+  local docs="$root/README.md"
+  grep -Eq '^git switch --detach [a-f0-9]{40}$' "$docs" &&
+    grep -Fxq 'bash -n full_ollama_setup.sh' "$docs" &&
+    grep -Fxq 'cat full_ollama_setup.sh' "$docs" &&
+    grep -Fxq 'bash full_ollama_setup.sh' "$docs" &&
+    grep -Fq 'Android shared-storage permission is not needed' "$docs" &&
+    grep -Fxq 'OLLAMA_HOST=127.0.0.1:11434 ollama serve' "$docs" &&
+    ! grep -Eq 'curl[^|]*[|][[:space:]]*(bash|sh)' "$docs"
+}
+check 23 'Quickstart uses a reviewable revision and local-only runtime commands' quickstart_is_reviewable
