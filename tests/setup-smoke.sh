@@ -37,7 +37,7 @@ case "$1:${2:-}" in
     fi
     if [[ $TINY_TEST_DISTRO == guest-* ]]; then
       guest_path="${TINY_TEST_TRACE%/*}/bin"
-      if [[ $TINY_TEST_DISTRO == guest-existing || $TINY_TEST_DISTRO == guest-delayed || $TINY_TEST_DISTRO == guest-never ]]; then
+      if [[ $TINY_TEST_DISTRO == guest-existing || $TINY_TEST_DISTRO == guest-delayed || $TINY_TEST_DISTRO == guest-never || $TINY_TEST_DISTRO == guest-cached || $TINY_TEST_DISTRO == guest-other-tag ]]; then
         guest_path="${TINY_TEST_TRACE%/*}/fixture-local/bin:$guest_path"
       fi
       TINY_TEST_IN_GUEST=1 PATH="$guest_path" /usr/bin/bash -c "$6"
@@ -129,6 +129,12 @@ printf '%s\n' "$count" >"$count_file"
 printf 'ready-check:%s\n' "$count" >>"$TINY_TEST_TRACE"
 case $TINY_TEST_DISTRO in
   guest-existing) exit 0 ;;
+  guest-cached)
+    printf '%s\n' 'NAME ID SIZE MODIFIED' 'tinyllama:latest fake 638 MB now' 'other:latest fake 1 MB now'
+    ;;
+  guest-other-tag)
+    printf '%s\n' 'NAME ID SIZE MODIFIED' 'tinyllama:custom fake 1 MB now' 'other-tinyllama:latest fake 1 MB now'
+    ;;
   guest-delayed) [[ $count -eq 3 ]] ;;
   guest-never) exit 124 ;;
   *) exit 97 ;;
@@ -188,7 +194,7 @@ list_failed() {
     ! grep -q 'ALL DONE' "$work/output"
 }
 
-printf '%s\n' '1..20'
+printf '%s\n' '1..22'
 check 1 'Debian setup failure propagates without claiming success' setup_failed
 check 2 'Successful setup retains the completion instructions' setup_succeeded
 check 3 'Modern lookup installs Debian when only a different alias exists' run_setup modern-missing 0 0 $'install:debian\nlogin:debian'
@@ -235,3 +241,6 @@ existing_server_unchanged() {
 }
 check 19 'Setup stops only the Ollama server it starts' owned_server_cleanup
 check 20 'An existing ready Ollama server is left untouched' existing_server_unchanged
+check 21 'Cached TinyLlama skips the model download' run_setup guest-cached 0 0 $'login:debian\nready-check:1'
+grep -Fq 'already available locally; skipping the download' "$work/output"
+check 22 'A different model or tag does not satisfy the TinyLlama check' run_setup guest-other-tag 0 0 $'login:debian\nready-check:1\nollama:pull tinyllama'
