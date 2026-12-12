@@ -194,7 +194,7 @@ list_failed() {
     ! grep -q 'ALL DONE' "$work/output"
 }
 
-printf '%s\n' '1..23'
+printf '%s\n' '1..25'
 check 1 'Debian setup failure propagates without claiming success' setup_failed
 check 2 'Successful setup retains the completion instructions' setup_succeeded
 check 3 'Modern lookup installs Debian when only a different alias exists' run_setup modern-missing 0 0 $'install:debian\nlogin:debian'
@@ -255,3 +255,32 @@ quickstart_is_reviewable() {
     ! grep -Eq 'curl[^|]*[|][[:space:]]*(bash|sh)' "$docs"
 }
 check 23 'Quickstart uses a reviewable revision and local-only runtime commands' quickstart_is_reviewable
+mkdir "$work/inert"
+cat >"$work/inert/blocked" <<'FAKE'
+#!/usr/bin/bash
+echo 'unexpected external command' >>"$TINY_TEST_TRACE"
+exit 90
+FAKE
+chmod +x "$work/inert/blocked"
+for command in dpkg pkg proot-distro curl sh apt-get ollama; do
+  ln -s blocked "$work/inert/$command"
+done
+run_cli() {
+  local expected=$1 actual=0
+  shift
+  : >"$work/trace"
+  env -i HOME="$work/home" PATH="$work/inert" TINY_TEST_TRACE="$work/trace" \
+    /usr/bin/bash "$script" "$@" >"$work/output" 2>&1 || actual=$?
+  [[ $actual -eq $expected && ! -s "$work/trace" ]] &&
+    grep -Fq 'Usage: bash full_ollama_setup.sh' "$work/output"
+}
+help_is_read_only() {
+  run_cli 0 --help && run_cli 0 -h
+}
+invalid_args_do_not_install() {
+  run_cli 2 --not-an-option &&
+    grep -Fq 'Unexpected setup arguments' "$work/output" &&
+    run_cli 2 --help unexpected
+}
+check 24 'Help exits without checking or modifying the environment' help_is_read_only
+check 25 'Unexpected arguments cannot trigger installation' invalid_args_do_not_install

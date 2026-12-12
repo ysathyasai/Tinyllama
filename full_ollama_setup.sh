@@ -207,7 +207,26 @@ setup_inside_debian() {
     "
 }
 
+usage() {
+    printf '%s\n' \
+        'Usage: bash full_ollama_setup.sh [-h|--help]' \
+        '' \
+        'Without arguments, set up Debian, Ollama, and TinyLlama in 64-bit ARM Termux.' \
+        'Setup may install packages and download the model using the internet.' \
+        'An existing Ollama executable and cached TinyLlama model are reused.' \
+        '  -h, --help  Show these instructions without doing any setup.'
+}
+
 # MAIN SCRIPT
+if (( $# == 1 )) && [[ "$1" == -h || "$1" == --help ]]; then
+    usage
+    exit 0
+elif (( $# != 0 )); then
+    echo 'Error: Unexpected setup arguments.' >&2
+    usage >&2
+    exit 2
+fi
+
 echo "=== FULL AUTOMATED INSTALL: proot-distro + Debian + Ollama + TinyLlama ==="
 
 check_termux_architecture || exit "$?"
