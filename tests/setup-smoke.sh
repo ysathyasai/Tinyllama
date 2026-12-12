@@ -20,7 +20,7 @@ case "$1:${2:-}" in
     ;;
   list:--quiet)
     case $TINY_TEST_DISTRO in
-      modern-installed|check-login) printf '%s\n' ubuntu debian ;;
+      modern-installed|check-login|host-wrong|guest-wrong) printf '%s\n' ubuntu debian ;;
       modern-missing) printf '%s\n' debian-test ;;
       list-failure) exit 23 ;;
       *) exit 97 ;;
@@ -35,12 +35,39 @@ case "$1:${2:-}" in
       # Validate the string as shell source without executing its commands.
       bash -n -c "$6" || exit 99
     fi
+    if [[ $TINY_TEST_DISTRO == guest-wrong ]]; then
+      TINY_TEST_IN_GUEST=1 bash -c "$6"
+      exit $?
+    fi
     exit "$TINY_TEST_LOGIN_STATUS"
     ;;
   *) exit 97 ;;
 esac
 FAKE
-chmod +x "$work/bin/proot-distro"
+cat >"$work/bin/dpkg" <<'FAKE'
+#!/usr/bin/env bash
+[[ $# -eq 1 && $1 == --print-architecture ]] || exit 97
+if [[ ${TINY_TEST_IN_GUEST:-0} == 1 ]]; then
+  printf '%s\n' armhf
+elif [[ $TINY_TEST_DISTRO == host-wrong ]]; then
+  printf '%s\n' arm
+else
+  printf '%s\n' aarch64
+fi
+FAKE
+cat >"$work/bin/uname" <<'FAKE'
+#!/usr/bin/env bash
+printf '%s\n' armv7l
+FAKE
+cat >"$work/bin/apt" <<'FAKE'
+#!/usr/bin/env bash
+printf '%s\n' 'unexpected-package-command' >>"$TINY_TEST_TRACE"
+exit 97
+FAKE
+for command in pkg curl sh nohup sleep ollama; do
+  cp "$work/bin/apt" "$work/bin/$command"
+done
+chmod +x "$work/bin/"*
 
 run_setup() {
   local guest=$1 login_status=$2 expected=$3 expected_trace=$4 actual=0
@@ -79,7 +106,7 @@ list_failed() {
     ! grep -q 'ALL DONE' "$work/output"
 }
 
-printf '%s\n' '1..7'
+printf '%s\n' '1..9'
 check 1 'Debian setup failure propagates without claiming success' setup_failed
 check 2 'Successful setup retains the completion instructions' setup_succeeded
 check 3 'Modern lookup installs Debian when only a different alias exists' run_setup modern-missing 0 0 $'install:debian\nlogin:debian'
@@ -89,3 +116,7 @@ check 5 'Existing legacy Debian rootfs is reused' run_setup legacy-installed 0 0
 rmdir "$work/prefix/var/lib/proot-distro/installed-rootfs/debian"
 check 6 'Failed modern listing stops before install or login' list_failed
 check 7 'Guest commands start after a clean PRoot-Distro login separator' run_setup check-login 0 0 login:debian
+check 8 'Unsupported Termux package architecture stops before setup' run_setup host-wrong 0 1 ""
+grep -Fq 'requires 64-bit ARM Termux (found arm)' "$work/output"
+check 9 'Unsupported Debian architecture stops before apt' run_setup guest-wrong 0 1 login:debian
+grep -Fq 'requires an arm64 Debian guest' "$work/output"
