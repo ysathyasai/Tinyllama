@@ -103,7 +103,17 @@ setup_inside_debian() {
             }
 
             echo 'Installing Ollama via official script...'
-            (set -o pipefail; curl -fsSL https://ollama.com/install.sh | sh) || {
+            (
+                installer=\$(mktemp \"\${TMPDIR:-/tmp}/tinyllama-ollama.XXXXXXXX\") || exit 1
+                trap 'rm -f -- \"\$installer\"' EXIT
+                curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 90 \
+                    --output \"\$installer\" https://ollama.com/install.sh || exit \$?
+                if [[ ! -s \"\$installer\" ]]; then
+                    echo 'Error: The Ollama installer download was empty.' >&2
+                    exit 1
+                fi
+                sh \"\$installer\"
+            ) || {
                 status=\$?
                 echo 'Error: The Ollama installer did not complete.' >&2
                 exit \"\$status\"
