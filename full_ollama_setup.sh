@@ -2,6 +2,21 @@
 
 DISTRO_NAME="debian"
 
+check_termux_architecture() {
+    local arch
+    arch=$(dpkg --print-architecture) || {
+        echo "Error: Could not determine the Termux package architecture." >&2
+        return 1
+    }
+    case "$arch" in
+        aarch64|arm64) ;;
+        *)
+            printf 'Error: This setup requires 64-bit ARM Termux (found %s).\n' "$arch" >&2
+            return 1
+            ;;
+    esac
+}
+
 # Function: Install proot-distro if missing
 install_proot_distro() {
     echo "Checking if proot-distro is installed..."
@@ -63,15 +78,15 @@ setup_inside_debian() {
 
     # All setup commands run inside the guest; keep Termux's temp directory out of it.
     proot-distro login "$DISTRO_NAME" -- bash -c "
-        echo 'Updating Debian...'
-        apt update -y && apt upgrade -y
-
-        echo 'Checking architecture...'
-        ARCH=\$(uname -m)
-        if [[ \"\$ARCH\" != \"aarch64\" ]]; then
-            echo 'Error: Your mobile specifications are not suited to run this model (requires 64-bit arm64).'
+        echo 'Checking Debian architecture...'
+        ARCH=\$(dpkg --print-architecture) || exit 1
+        if [[ \"\$ARCH\" != \"arm64\" ]]; then
+            echo 'Error: This setup requires an arm64 Debian guest.' >&2
             exit 1
         fi
+
+        echo 'Updating Debian...'
+        apt update -y && apt upgrade -y
 
         echo 'Installing curl...'
         apt install -y curl
@@ -106,6 +121,7 @@ setup_inside_debian() {
 # MAIN SCRIPT
 echo "=== FULL AUTOMATED INSTALL: proot-distro + Debian + Ollama + TinyLlama ==="
 
+check_termux_architecture || exit "$?"
 install_proot_distro
 install_debian || exit "$?"
 setup_inside_debian || {
