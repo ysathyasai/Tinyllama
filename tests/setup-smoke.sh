@@ -194,7 +194,7 @@ list_failed() {
     ! grep -q 'ALL DONE' "$work/output"
 }
 
-printf '%s\n' '1..25'
+printf '%s\n' '1..28'
 check 1 'Debian setup failure propagates without claiming success' setup_failed
 check 2 'Successful setup retains the completion instructions' setup_succeeded
 check 3 'Modern lookup installs Debian when only a different alias exists' run_setup modern-missing 0 0 $'install:debian\nlogin:debian'
@@ -284,3 +284,26 @@ invalid_args_do_not_install() {
 }
 check 24 'Help exits without checking or modifying the environment' help_is_read_only
 check 25 'Unexpected arguments cannot trigger installation' invalid_args_do_not_install
+for case_name in present bootstrap missing; do
+  mkdir "$work/check-$case_name"
+  cat >"$work/check-$case_name/dpkg" <<'FAKE'
+#!/usr/bin/bash
+[[ "$*" == '--print-architecture' ]] || exit 90
+printf '%s\n' aarch64
+FAKE
+  chmod +x "$work/check-$case_name/dpkg"
+done
+ln -s "$work/inert/blocked" "$work/check-present/proot-distro"
+ln -s "$work/inert/blocked" "$work/check-bootstrap/pkg"
+run_host_check() {
+  local fixture=$1 expected=$2 clue=$3 actual=0
+  : >"$work/trace"
+  env -i HOME="$work/home" PREFIX="$work/prefix" PATH="$work/check-$fixture" TINY_TEST_TRACE="$work/trace" \
+    /usr/bin/bash "$script" --check >"$work/output" 2>&1 || actual=$?
+  [[ $actual -eq $expected && ! -s "$work/trace" ]] &&
+    grep -Fq 'Supported Termux package architecture: aarch64' "$work/output" &&
+    grep -Fq "$clue" "$work/output"
+}
+check 26 'Host check reports existing PRoot-Distro without running it' run_host_check present 0 'available on PATH'
+check 27 'Host check identifies when pkg can install missing PRoot-Distro' run_host_check bootstrap 0 'full setup can install it with pkg'
+check 28 'Host check fails if neither setup prerequisite is available' run_host_check missing 1 'Neither proot-distro nor the Termux pkg command was found'

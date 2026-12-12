@@ -9,7 +9,11 @@ check_termux_architecture() {
         return 1
     }
     case "$arch" in
-        aarch64|arm64) ;;
+        aarch64|arm64)
+            if [[ ${1:-} == report ]]; then
+                printf 'Supported Termux package architecture: %s\n' "$arch"
+            fi
+            ;;
         *)
             printf 'Error: This setup requires 64-bit ARM Termux (found %s).\n' "$arch" >&2
             return 1
@@ -207,20 +211,42 @@ setup_inside_debian() {
     "
 }
 
+check_host() {
+    if [[ -z ${TERMUX__PREFIX:-${PREFIX:-}} ]]; then
+        echo 'Error: No Termux prefix found; run this check in Termux outside Debian.' >&2
+        return 1
+    fi
+    check_termux_architecture report || return "$?"
+
+    if command -v proot-distro >/dev/null 2>&1; then
+        echo 'PRoot-Distro is available on PATH.'
+    elif command -v pkg >/dev/null 2>&1; then
+        echo 'PRoot-Distro is not installed; full setup can install it with pkg.'
+    else
+        echo 'Error: Neither proot-distro nor the Termux pkg command was found.' >&2
+        return 1
+    fi
+    echo 'Host check only: Debian, Ollama, and model availability were not checked.'
+}
+
 usage() {
     printf '%s\n' \
-        'Usage: bash full_ollama_setup.sh [-h|--help]' \
+        'Usage: bash full_ollama_setup.sh [-h|--help|--check]' \
         '' \
         'Without arguments, set up Debian, Ollama, and TinyLlama in 64-bit ARM Termux.' \
         'Setup may install packages and download the model using the internet.' \
         'An existing Ollama executable and cached TinyLlama model are reused.' \
-        '  -h, --help  Show these instructions without doing any setup.'
+        '  -h, --help  Show these instructions without doing any setup.' \
+        '      --check Check host prerequisites without installing or downloading anything.'
 }
 
 # MAIN SCRIPT
 if (( $# == 1 )) && [[ "$1" == -h || "$1" == --help ]]; then
     usage
     exit 0
+elif (( $# == 1 )) && [[ "$1" == --check ]]; then
+    check_host
+    exit "$?"
 elif (( $# != 0 )); then
     echo 'Error: Unexpected setup arguments.' >&2
     usage >&2
