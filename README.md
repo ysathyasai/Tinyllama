@@ -15,18 +15,34 @@ From **Termux**, with Git and Bash installed, check out this tested revision. Do
 ```bash
 git clone --no-checkout https://github.com/ysathyasai/Tinyllama.git
 cd Tinyllama
-git switch --detach 2901057fc604e7ce5412e4f7b2fe9ead2eee063d
+git switch --detach 4d4276c427a226dae1f86189890752046478a502
 bash -n full_ollama_setup.sh
 cat full_ollama_setup.sh
 ```
 
-If you’re comfortable with the changes it makes, run:
+Run a read-only host check first. It does not open Debian, start Ollama, or download anything:
+
+```bash
+bash full_ollama_setup.sh --check
+```
+
+Choose the setup that matches what you already have:
+
+| Situation | Command |
+| --- | --- |
+| Ollama is already installed in Debian | `bash full_ollama_setup.sh` |
+| Ollama is missing and you reviewed and approve the [upstream installer](https://ollama.com/install.sh) | `bash full_ollama_setup.sh --allow-upstream-installer` |
+| Prepare Debian and Ollama now, defer the model download until later | `bash full_ollama_setup.sh --install-only` (add `--allow-upstream-installer` only if Ollama is missing and you approve it) |
+
+If you already have Ollama, the normal setup command is:
 
 ```bash
 bash full_ollama_setup.sh
 ```
 
-The script installs PRoot-Distro and Debian if needed. If Ollama is missing, it downloads and runs the [upstream Ollama installer](https://docs.ollama.com/linux#install) inside Debian. The Git commit above pins this repository’s wrapper, not the upstream installer or the model tag. Setup reuses an existing Ollama binary and skips the model download when the exact local tag is present.
+Setup can install PRoot-Distro and Debian before it discovers whether Ollama is available in the guest. If you don’t want the wrapper to run the upstream script, install Ollama separately using [Ollama’s Linux installation guidance](https://docs.ollama.com/linux) and then use the first command. The installer can still use internet in install-only mode; that flag skips the wrapper’s server startup and model pull.
+
+If you have a previously trusted SHA-256 digest of the reviewed installer, add `--installer-sha256=HEX` together with `--allow-upstream-installer`, replacing `HEX` with the 64-digit digest. A mismatch stops execution. The checked-out Git commit pins this repository’s wrapper, and the optional digest pins only the upstream script. Neither pins the packages or model tag it may fetch. A digest generated from the same untrusted download is not independent verification.
 
 ## 2. Run the cached model
 
@@ -46,7 +62,14 @@ ollama list
 ollama run tinyllama
 ```
 
-After the model is cached, local text inference does not require internet. If the list command cannot connect, check the server terminal. If the list works but the model is missing, finish the online setup before attempting offline inference. Exit the model with `/bye`; stop a foreground server you started with Ctrl+C in its own terminal. Setup stops its own temporary server when it finishes and leaves an already-running one alone.
+After the model is cached, local text inference does not require internet. Exit the model with `/bye`; stop a foreground server you started with Ctrl+C in its own terminal. Setup stops its own temporary server when it finishes and leaves an already-running one alone.
+
+### If setup stops
+
+- **Termux prefix or architecture error:** run the wrapper from Termux, not from inside Debian. Run `bash full_ollama_setup.sh --check` for the host-side result.
+- **Cannot connect to Ollama:** look at the server terminal and confirm both sessions use `127.0.0.1:11434`. Don’t open a second server if one is already running.
+- **Server responds but `tinyllama:latest` is missing:** finish setup online without `--install-only` before trying offline inference.
+- **Installer checksum mismatch:** stop and recheck the reviewed artifact or use a separately installed Ollama. Don’t remove the check just to continue.
 
 ## Verify changes without a model or phone
 

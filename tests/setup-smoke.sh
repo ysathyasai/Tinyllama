@@ -205,7 +205,7 @@ list_failed() {
     ! grep -q 'ALL DONE' "$work/output"
 }
 
-printf '%s\n' '1..44'
+printf '%s\n' '1..45'
 check 1 'Debian setup failure propagates without claiming success' setup_failed
 check 2 'Successful setup retains the completion instructions' setup_succeeded
 check 3 'Modern lookup installs Debian when only a different alias exists' run_setup modern-missing 0 0 $'install:debian\nlogin:debian'
@@ -411,3 +411,13 @@ validate_installer_hash_args() {
 check 42 'A matching explicitly approved installer SHA-256 permits execution' verify_matched_installer
 check 43 'An installer SHA-256 mismatch prevents execution and cleans up' verify_mismatched_installer
 check 44 'Malformed or unapproved installer digests fail before setup' validate_installer_hash_args
+documented_options_match_help() {
+  local docs="$root/README.md" help flag
+  help=$(bash "$script" --help) || return 1
+  grep -Fxq 'git switch --detach 4d4276c427a226dae1f86189890752046478a502' "$docs" || return 1
+  for flag in --check --install-only --allow-upstream-installer --installer-sha256=HEX; do
+    grep -Fq -- "$flag" "$docs" && grep -Fq -- "$flag" <<<"$help" || return 1
+  done
+  grep -Fq 'Neither pins the packages or model tag' "$docs"
+}
+check 45 'The tested quickstart documents current options and the installer trust boundary' documented_options_match_help
