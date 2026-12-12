@@ -37,7 +37,7 @@ case "$1:${2:-}" in
     fi
     if [[ $TINY_TEST_DISTRO == guest-* ]]; then
       guest_path="${TINY_TEST_TRACE%/*}/bin"
-      if [[ $TINY_TEST_DISTRO == guest-existing ]]; then
+      if [[ $TINY_TEST_DISTRO == guest-existing || $TINY_TEST_DISTRO == guest-delayed || $TINY_TEST_DISTRO == guest-never ]]; then
         guest_path="${TINY_TEST_TRACE%/*}/fixture-local/bin:$guest_path"
       fi
       TINY_TEST_IN_GUEST=1 PATH="$guest_path" /usr/bin/bash -c "$6"
@@ -118,6 +118,22 @@ FAKE
 # No command in the fixture downloads, runs an installer, starts a model or mutates packages.
 printf '%s\n' '#!/usr/bin/env bash' 'exit 0' >"$work/bin/nohup"
 cp "$work/bin/nohup" "$work/bin/sleep"
+cat >"$work/bin/timeout" <<'FAKE'
+#!/usr/bin/env bash
+[[ "$*" == '--kill-after=1s 2s ollama list' && ${OLLAMA_HOST:-} == 127.0.0.1:11434 ]] || exit 97
+count_file="${TINY_TEST_TRACE%/*}/poll-count"
+count=0
+if [[ -f $count_file ]]; then IFS= read -r count <"$count_file"; fi
+count=$((count+1))
+printf '%s\n' "$count" >"$count_file"
+printf 'ready-check:%s\n' "$count" >>"$TINY_TEST_TRACE"
+case $TINY_TEST_DISTRO in
+  guest-existing) exit 0 ;;
+  guest-delayed) [[ $count -eq 3 ]] ;;
+  guest-never) exit 124 ;;
+  *) exit 97 ;;
+esac
+FAKE
 cat >"$work/fixture-local/bin/ollama" <<'FAKE'
 #!/usr/bin/env bash
 printf 'ollama:%s\n' "$*" >>"$TINY_TEST_TRACE"
@@ -128,8 +144,9 @@ find "$work/bin" "$work/fixture-local/bin" -type f -exec chmod +x {} +
 run_setup() {
   local guest=$1 login_status=$2 expected=$3 expected_trace=$4 actual=0
   : >"$work/trace"
+  rm -f -- "$work/poll-count"
   env -i HOME="$work/home" TMPDIR="$work/staging" PREFIX="$work/prefix" PATH="$work/bin:/usr/bin:/bin" \
-    TINY_TEST_DISTRO="$guest" TINY_TEST_TRACE="$work/trace" TINY_TEST_LOGIN_STATUS="$login_status" \
+    OLLAMA_HOST=192.0.2.50:9999 TINY_TEST_DISTRO="$guest" TINY_TEST_TRACE="$work/trace" TINY_TEST_LOGIN_STATUS="$login_status" \
     bash "$script" >"$work/output" 2>&1 || actual=$?
   test "$actual" -eq "$expected" && test "$(cat "$work/trace")" = "$expected_trace" &&
     test -z "$(find "$work/staging" -mindepth 1 -print -quit)"
@@ -163,7 +180,7 @@ list_failed() {
     ! grep -q 'ALL DONE' "$work/output"
 }
 
-printf '%s\n' '1..16'
+printf '%s\n' '1..18'
 check 1 'Debian setup failure propagates without claiming success' setup_failed
 check 2 'Successful setup retains the completion instructions' setup_succeeded
 check 3 'Modern lookup installs Debian when only a different alias exists' run_setup modern-missing 0 0 $'install:debian\nlogin:debian'
@@ -181,10 +198,17 @@ check 10 'Failed apt-get update stops before dependency install' run_setup guest
 grep -Fq 'Could not refresh Debian package lists' "$work/output"
 check 11 'Failed curl dependency install stops before the Ollama installer' run_setup guest-install-fails 0 42 $'login:debian\napt-get:update --error-on=any\napt-get:install -y curl'
 grep -Fq 'Could not install curl in Debian' "$work/output"
-check 12 'Existing Ollama on PATH skips apt and the installer' run_setup guest-existing 0 0 $'login:debian\nollama:pull tinyllama'
+check 12 'Existing Ollama on PATH skips apt and the installer' run_setup guest-existing 0 0 $'login:debian\nready-check:1\nollama:pull tinyllama'
 check 13 'Failed installer download is not masked by the shell' run_setup guest-download-fails 0 43 $'login:debian\napt-get:update --error-on=any\napt-get:install -y curl'
 check 14 'Failed Ollama installer propagates its exit code' run_setup guest-installer-fails 0 44 $'login:debian\napt-get:update --error-on=any\napt-get:install -y curl\ninstaller:fixture'
 check 15 'Missing Ollama on PATH after installation stops setup' run_setup guest-missing-binary 0 1 $'login:debian\napt-get:update --error-on=any\napt-get:install -y curl\ninstaller:fixture'
 grep -Fq 'did not leave an Ollama executable on PATH' "$work/output"
 check 16 'An empty installer download does not execute a shell' run_setup guest-empty-download 0 1 $'login:debian\napt-get:update --error-on=any\napt-get:install -y curl'
 grep -Fq 'installer download was empty' "$work/output"
+check 17 'Slow local Ollama must be ready before model pull' run_setup guest-delayed 0 0 $'login:debian\nready-check:1\nready-check:2\nready-check:3\nollama:pull tinyllama'
+never_ready() {
+  local trace='login:debian' i
+  for ((i=1; i<=13; i++)); do trace+=$'\n'"ready-check:$i"; done
+  run_setup guest-never 0 1 "$trace" && grep -Fq 'did not become ready on 127.0.0.1:11434' "$work/output"
+}
+check 18 'Timed-out readiness stops without downloading a model' never_ready
