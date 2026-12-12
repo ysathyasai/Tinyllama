@@ -101,143 +101,146 @@ setup_inside_debian() {
     echo "Starting Debian to prepare Ollama..."
 
     # All setup commands run inside the guest; keep Termux's temp directory out of it.
-    proot-distro login "$DISTRO_NAME" -- bash -c "
-        echo 'Checking Debian architecture...'
-        ARCH=\$(dpkg --print-architecture) || exit 1
-        if [[ \"\$ARCH\" != \"arm64\" ]]; then
-            echo 'Error: This setup requires an arm64 Debian guest.' >&2
+    local guest_script
+    # A quoted delimiter leaves all expansions for Bash inside Debian.
+    IFS= read -r -d '' guest_script <<'DEBIAN_SETUP' || :
+echo 'Checking Debian architecture...'
+ARCH=$(dpkg --print-architecture) || exit 1
+if [[ "$ARCH" != "arm64" ]]; then
+    echo 'Error: This setup requires an arm64 Debian guest.' >&2
+    exit 1
+fi
+
+if type -P ollama >/dev/null 2>&1; then
+    echo 'Using Ollama already installed on PATH.'
+else
+    if [[ "$2" != yes ]]; then
+        echo 'Ollama is missing. Install it yourself or review https://ollama.com/install.sh and rerun with --allow-upstream-installer.' >&2
+        exit 1
+    fi
+    echo 'Refreshing Debian package lists...'
+    apt-get update --error-on=any || {
+        status=$?
+        echo 'Error: Could not refresh Debian package lists.' >&2
+        exit "$status"
+    }
+
+    echo 'Installing curl...'
+    apt-get install -y curl || {
+        status=$?
+        echo 'Error: Could not install curl in Debian.' >&2
+        exit "$status"
+    }
+
+    echo 'Installing Ollama via official script...'
+    (
+        installer=$(mktemp "${TMPDIR:-/tmp}/tinyllama-ollama.XXXXXXXX") || exit 1
+        trap 'rm -f -- "$installer"' EXIT
+        curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 90 \
+            --output "$installer" https://ollama.com/install.sh || exit $?
+        if [[ ! -s "$installer" ]]; then
+            echo 'Error: The Ollama installer download was empty.' >&2
             exit 1
         fi
+        sh "$installer"
+    ) || {
+        status=$?
+        echo 'Error: The Ollama installer did not complete.' >&2
+        exit "$status"
+    }
+    if ! type -P ollama >/dev/null 2>&1; then
+        echo 'Error: The installer did not leave an Ollama executable on PATH.' >&2
+        exit 1
+    fi
+fi
 
-        if type -P ollama >/dev/null 2>&1; then
-            echo 'Using Ollama already installed on PATH.'
-        else
-            if [[ \"\$2\" != yes ]]; then
-                echo 'Ollama is missing. Install it yourself or review https://ollama.com/install.sh and rerun with --allow-upstream-installer.' >&2
-                exit 1
-            fi
-            echo 'Refreshing Debian package lists...'
-            apt-get update --error-on=any || {
-                status=\$?
-                echo 'Error: Could not refresh Debian package lists.' >&2
-                exit \"\$status\"
-            }
+if [[ "$1" == install-only ]]; then
+    echo 'Ollama is available. Server startup and the TinyLlama download were skipped.'
+    exit 0
+fi
 
-            echo 'Installing curl...'
-            apt-get install -y curl || {
-                status=\$?
-                echo 'Error: Could not install curl in Debian.' >&2
-                exit \"\$status\"
-            }
+# Keep both the setup client and any new server on the same local endpoint.
+export OLLAMA_HOST=127.0.0.1:11434
+ollama_ready() {
+    local_models=$(timeout --kill-after=1s 2s ollama list 2>/dev/null)
+}
 
-            echo 'Installing Ollama via official script...'
-            (
-                installer=\$(mktemp \"\${TMPDIR:-/tmp}/tinyllama-ollama.XXXXXXXX\") || exit 1
-                trap 'rm -f -- \"\$installer\"' EXIT
-                curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 90 \
-                    --output \"\$installer\" https://ollama.com/install.sh || exit \$?
-                if [[ ! -s \"\$installer\" ]]; then
-                    echo 'Error: The Ollama installer download was empty.' >&2
-                    exit 1
-                fi
-                sh \"\$installer\"
-            ) || {
-                status=\$?
-                echo 'Error: The Ollama installer did not complete.' >&2
-                exit \"\$status\"
-            }
-            if ! type -P ollama >/dev/null 2>&1; then
-                echo 'Error: The installer did not leave an Ollama executable on PATH.' >&2
-                exit 1
-            fi
-        fi
-
-        if [[ \"\$1\" == install-only ]]; then
-            echo 'Ollama is available. Server startup and the TinyLlama download were skipped.'
-            exit 0
-        fi
-
-        # Keep both the setup client and any new server on the same local endpoint.
-        export OLLAMA_HOST=127.0.0.1:11434
-        ollama_ready() {
-            local_models=\$(timeout --kill-after=1s 2s ollama list 2>/dev/null)
-        }
-
-        if ! ollama_ready; then
-            echo 'Starting a temporary Ollama service...'
-            server_log=\$(mktemp \"\${TMPDIR:-/tmp}/tinyllama-server.XXXXXXXX\") || exit 1
-            server_pid=
-            owned_server_running() {
-                local pid
-                for pid in \$(jobs -p); do
-                    if [[ \"\$pid\" == \"\$server_pid\" ]]; then return 0; fi
+if ! ollama_ready; then
+    echo 'Starting a temporary Ollama service...'
+    server_log=$(mktemp "${TMPDIR:-/tmp}/tinyllama-server.XXXXXXXX") || exit 1
+    server_pid=
+    owned_server_running() {
+        local pid
+        for pid in $(jobs -p); do
+            if [[ "$pid" == "$server_pid" ]]; then return 0; fi
+        done
+        return 1
+    }
+    cleanup_server() {
+        local status=$? step
+        if [[ -n "$server_pid" ]]; then
+            if owned_server_running; then
+                kill -TERM -- "$server_pid" 2>/dev/null || true
+                for step in 1 2 3; do
+                    owned_server_running || break
+                    sleep 1
                 done
-                return 1
-            }
-            cleanup_server() {
-                local status=\$? step
-                if [[ -n \"\$server_pid\" ]]; then
-                    if owned_server_running; then
-                        kill -TERM -- \"\$server_pid\" 2>/dev/null || true
-                        for step in 1 2 3; do
-                            owned_server_running || break
-                            sleep 1
-                        done
-                        if owned_server_running; then
-                            kill -KILL -- \"\$server_pid\" 2>/dev/null || true
-                        fi
-                    fi
-                    wait \"\$server_pid\" 2>/dev/null || true
+                if owned_server_running; then
+                    kill -KILL -- "$server_pid" 2>/dev/null || true
                 fi
-                if ((status != 0)) && [[ -s \"\$server_log\" ]]; then
-                    echo 'Recent output from the setup server:' >&2
-                    tail -n 20 -- \"\$server_log\" >&2
-                fi
-                rm -f -- \"\$server_log\"
-                return \"\$status\"
-            }
-            trap cleanup_server EXIT
-            trap 'exit 130' INT
-            trap 'exit 143' TERM
-            ollama serve > \"\$server_log\" 2>&1 &
-            server_pid=\$!
-            ready=false
-            for ((attempt=1; attempt<=12; attempt++)); do
-                if ollama_ready; then
-                    ready=true
-                    break
-                fi
-                if ((attempt < 12)); then sleep 1; fi
-            done
-            if [[ \"\$ready\" != true ]]; then
-                echo 'Error: Ollama did not become ready on 127.0.0.1:11434; no model was downloaded.' >&2
-                exit 1
             fi
+            wait "$server_pid" 2>/dev/null || true
         fi
-
-        model_present=false
-        while read -r model_name _; do
-            if [[ \"\$model_name\" == tinyllama:latest ]]; then
-                model_present=true
-                break
-            fi
-        done <<< \"\$local_models\"
-
-        if [[ \"\$model_present\" == true ]]; then
-            echo 'TinyLlama is already available locally; skipping the download.'
-        else
-            echo 'Pulling TinyLlama model...'
-            ollama pull tinyllama || {
-                status=\$?
-                echo 'Error: Failed to pull TinyLlama model.' >&2
-                exit \"\$status\"
-            }
+        if ((status != 0)) && [[ -s "$server_log" ]]; then
+            echo 'Recent output from the setup server:' >&2
+            tail -n 20 -- "$server_log" >&2
         fi
+        rm -f -- "$server_log"
+        return "$status"
+    }
+    trap cleanup_server EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    ollama serve > "$server_log" 2>&1 &
+    server_pid=$!
+    ready=false
+    for ((attempt=1; attempt<=12; attempt++)); do
+        if ollama_ready; then
+            ready=true
+            break
+        fi
+        if ((attempt < 12)); then sleep 1; fi
+    done
+    if [[ "$ready" != true ]]; then
+        echo 'Error: Ollama did not become ready on 127.0.0.1:11434; no model was downloaded.' >&2
+        exit 1
+    fi
+fi
 
-        echo '✅ TinyLlama is installed inside Debian and ready to use!'
-        echo 'You can now run inference using:'
-        echo '   ollama run tinyllama'
-    " tinyllama-setup "$1" "$2"
+model_present=false
+while read -r model_name _; do
+    if [[ "$model_name" == tinyllama:latest ]]; then
+        model_present=true
+        break
+    fi
+done <<< "$local_models"
+
+if [[ "$model_present" == true ]]; then
+    echo 'TinyLlama is already available locally; skipping the download.'
+else
+    echo 'Pulling TinyLlama model...'
+    ollama pull tinyllama || {
+        status=$?
+        echo 'Error: Failed to pull TinyLlama model.' >&2
+        exit "$status"
+    }
+fi
+
+echo '✅ TinyLlama is installed inside Debian and ready to use!'
+echo 'You can now run inference using:'
+echo '   ollama run tinyllama'
+DEBIAN_SETUP
+    proot-distro login "$DISTRO_NAME" -- bash -c "$guest_script" tinyllama-setup "$1" "$2"
 }
 
 check_host() {
