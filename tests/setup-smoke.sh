@@ -40,7 +40,11 @@ case "$1:${2:-}" in
       if [[ $TINY_TEST_DISTRO == guest-existing || $TINY_TEST_DISTRO == guest-delayed || $TINY_TEST_DISTRO == guest-never || $TINY_TEST_DISTRO == guest-cached || $TINY_TEST_DISTRO == guest-other-tag ]]; then
         guest_path="${TINY_TEST_TRACE%/*}/fixture-local/bin:$guest_path"
       fi
-      TINY_TEST_IN_GUEST=1 PATH="$guest_path" /usr/bin/bash -c "$6" "${@:7}"
+      guest_tmp="$TMPDIR"
+      if [[ $TINY_TEST_DISTRO == guest-literal-tmp ]]; then
+        guest_tmp="${TINY_TEST_TRACE%/*}/literal space and "'$dollar'
+      fi
+      TMPDIR="$guest_tmp" TINY_TEST_IN_GUEST=1 PATH="$guest_path" /usr/bin/bash -c "$6" "${@:7}"
       exit $?
     fi
     exit "$TINY_TEST_LOGIN_STATUS"
@@ -160,7 +164,7 @@ run_setup() {
   local guest=$1 login_status=$2 expected=$3 expected_trace=$4 actual=0
   shift 4
   case "$guest" in
-    guest-update-fails|guest-install-fails|guest-download-fails|guest-installer-fails|guest-missing-binary|guest-empty-download)
+    guest-update-fails|guest-install-fails|guest-download-fails|guest-installer-fails|guest-missing-binary|guest-empty-download|guest-literal-tmp)
       set -- "$@" --allow-upstream-installer
       ;;
   esac
@@ -201,7 +205,7 @@ list_failed() {
     ! grep -q 'ALL DONE' "$work/output"
 }
 
-printf '%s\n' '1..39'
+printf '%s\n' '1..41'
 check 1 'Debian setup failure propagates without claiming success' setup_failed
 check 2 'Successful setup retains the completion instructions' setup_succeeded
 check 3 'Modern lookup installs Debian when only a different alias exists' run_setup modern-missing 0 0 $'install:debian\nlogin:debian'
@@ -368,3 +372,17 @@ check 36 'Missing Termux pkg is reported before trying to bootstrap' run_bootstr
 check 37 'Termux package refresh failure stops before installing PRoot-Distro' run_bootstrap update 51 'Could not refresh Termux package lists' 'pkg:update -y'
 check 38 'Termux package install failure preserves status without opening Debian' run_bootstrap install 52 'Could not install proot-distro' $'pkg:update -y\npkg:install -y proot-distro'
 check 39 'Successful pkg without a PRoot-Distro binary stops setup' run_bootstrap missing-binary 1 'still not on PATH' $'pkg:update -y\npkg:install -y proot-distro'
+guest_env_is_not_expanded_by_host() {
+  local guest_tmp="$work/literal space and "'$dollar'
+  mkdir "$guest_tmp"
+  run_setup guest-literal-tmp 0 1 $'login:debian\napt-get:update --error-on=any\napt-get:install -y curl\ninstaller:fixture' &&
+    grep -Fq 'did not leave an Ollama executable on PATH' "$work/output" &&
+    test -z "$(find "$guest_tmp" -mindepth 1 -print -quit)"
+}
+guest_source_is_literal() {
+  grep -Fq "guest_script <<'DEBIAN_SETUP'" "$script" &&
+    grep -Fxq 'ARCH=$(dpkg --print-architecture) || exit 1' "$script" &&
+    grep -Fq 'bash -c "$guest_script" tinyllama-setup "$1" "$2"' "$script"
+}
+check 40 'Guest staging uses its own temporary path with spaces and dollar signs' guest_env_is_not_expanded_by_host
+check 41 'The Debian guest program is collected as literal shell source' guest_source_is_literal
