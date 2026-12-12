@@ -5,7 +5,7 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 script=${1:-"$root/full_ollama_setup.sh"}
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-mkdir -p "$work/bin" "$work/home" "$work/prefix"
+mkdir -p "$work/bin" "$work/home" "$work/prefix" "$work/fixture-local/bin"
 bash -n "$script"
 
 cat >"$work/bin/proot-distro" <<'FAKE'
@@ -36,7 +36,11 @@ case "$1:${2:-}" in
       bash -n -c "$6" || exit 99
     fi
     if [[ $TINY_TEST_DISTRO == guest-* ]]; then
-      TINY_TEST_IN_GUEST=1 bash -c "$6"
+      guest_path="${TINY_TEST_TRACE%/*}/bin"
+      if [[ $TINY_TEST_DISTRO == guest-existing ]]; then
+        guest_path="${TINY_TEST_TRACE%/*}/fixture-local/bin:$guest_path"
+      fi
+      TINY_TEST_IN_GUEST=1 PATH="$guest_path" /usr/bin/bash -c "$6"
       exit $?
     fi
     exit "$TINY_TEST_LOGIN_STATUS"
@@ -81,10 +85,29 @@ case "$*" in
   *) exit 97 ;;
 esac
 FAKE
-for command in pkg curl sh nohup sleep ollama; do
-  cp "$work/bin/apt" "$work/bin/$command"
-done
-chmod +x "$work/bin/"*
+cp "$work/bin/apt" "$work/bin/pkg"
+ln -s /usr/bin/bash "$work/bin/bash"
+cat >"$work/bin/curl" <<'FAKE'
+#!/usr/bin/env bash
+[[ "$*" == '-fsSL https://ollama.com/install.sh' ]] || exit 97
+if [[ $TINY_TEST_DISTRO == guest-download-fails ]]; then exit 43; fi
+printf '%s\n' 'synthetic placeholder, not a script'
+FAKE
+cat >"$work/bin/sh" <<'FAKE'
+#!/usr/bin/env bash
+while IFS= read -r line; do :; done
+printf '%s\n' 'installer:fixture' >>"$TINY_TEST_TRACE"
+if [[ $TINY_TEST_DISTRO == guest-installer-fails ]]; then exit 44; fi
+FAKE
+# No command in the fixture downloads, runs an installer, starts a model or mutates packages.
+printf '%s\n' '#!/usr/bin/env bash' 'exit 0' >"$work/bin/nohup"
+cp "$work/bin/nohup" "$work/bin/sleep"
+cat >"$work/fixture-local/bin/ollama" <<'FAKE'
+#!/usr/bin/env bash
+printf 'ollama:%s\n' "$*" >>"$TINY_TEST_TRACE"
+[[ "$*" == 'pull tinyllama' ]]
+FAKE
+find "$work/bin" "$work/fixture-local/bin" -type f -exec chmod +x {} +
 
 run_setup() {
   local guest=$1 login_status=$2 expected=$3 expected_trace=$4 actual=0
@@ -123,7 +146,7 @@ list_failed() {
     ! grep -q 'ALL DONE' "$work/output"
 }
 
-printf '%s\n' '1..11'
+printf '%s\n' '1..15'
 check 1 'Debian setup failure propagates without claiming success' setup_failed
 check 2 'Successful setup retains the completion instructions' setup_succeeded
 check 3 'Modern lookup installs Debian when only a different alias exists' run_setup modern-missing 0 0 $'install:debian\nlogin:debian'
@@ -141,3 +164,8 @@ check 10 'Failed apt-get update stops before dependency install' run_setup guest
 grep -Fq 'Could not refresh Debian package lists' "$work/output"
 check 11 'Failed curl dependency install stops before the Ollama installer' run_setup guest-install-fails 0 42 $'login:debian\napt-get:update --error-on=any\napt-get:install -y curl'
 grep -Fq 'Could not install curl in Debian' "$work/output"
+check 12 'Existing Ollama on PATH skips apt and the installer' run_setup guest-existing 0 0 $'login:debian\nollama:pull tinyllama'
+check 13 'Failed installer download is not masked by the shell' run_setup guest-download-fails 0 43 $'login:debian\napt-get:update --error-on=any\napt-get:install -y curl\ninstaller:fixture'
+check 14 'Failed Ollama installer propagates its exit code' run_setup guest-installer-fails 0 44 $'login:debian\napt-get:update --error-on=any\napt-get:install -y curl\ninstaller:fixture'
+check 15 'Missing Ollama on PATH after installation stops setup' run_setup guest-missing-binary 0 1 $'login:debian\napt-get:update --error-on=any\napt-get:install -y curl\ninstaller:fixture'
+grep -Fq 'did not leave an Ollama executable on PATH' "$work/output"

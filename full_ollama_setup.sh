@@ -85,26 +85,33 @@ setup_inside_debian() {
             exit 1
         fi
 
-        echo 'Refreshing Debian package lists...'
-        apt-get update --error-on=any || {
-            status=\$?
-            echo 'Error: Could not refresh Debian package lists.' >&2
-            exit \"\$status\"
-        }
+        if type -P ollama >/dev/null 2>&1; then
+            echo 'Using Ollama already installed on PATH.'
+        else
+            echo 'Refreshing Debian package lists...'
+            apt-get update --error-on=any || {
+                status=\$?
+                echo 'Error: Could not refresh Debian package lists.' >&2
+                exit \"\$status\"
+            }
 
-        echo 'Installing curl...'
-        apt-get install -y curl || {
-            status=\$?
-            echo 'Error: Could not install curl in Debian.' >&2
-            exit \"\$status\"
-        }
+            echo 'Installing curl...'
+            apt-get install -y curl || {
+                status=\$?
+                echo 'Error: Could not install curl in Debian.' >&2
+                exit \"\$status\"
+            }
 
-        echo 'Installing Ollama via official script...'
-        curl -fsSL https://ollama.com/install.sh | sh
-
-        if [ ! -x \"/usr/bin/ollama\" ]; then
-            echo 'Error: Ollama installation failed.'
-            exit 1
+            echo 'Installing Ollama via official script...'
+            (set -o pipefail; curl -fsSL https://ollama.com/install.sh | sh) || {
+                status=\$?
+                echo 'Error: The Ollama installer did not complete.' >&2
+                exit \"\$status\"
+            }
+            if ! type -P ollama >/dev/null 2>&1; then
+                echo 'Error: The installer did not leave an Ollama executable on PATH.' >&2
+                exit 1
+            fi
         fi
 
         echo 'Starting Ollama service...'
