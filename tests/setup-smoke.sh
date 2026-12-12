@@ -31,7 +31,7 @@ case "$1:${2:-}" in
   login:debian)
     printf '%s\n' "login:debian" >>"$TINY_TEST_TRACE"
     if [[ $TINY_TEST_DISTRO == check-login ]]; then
-      [[ $# -eq 8 && $2 == debian && $3 == -- && $4 == bash && $5 == -c && -n $6 && $7 == tinyllama-setup && $8 == full ]] || exit 98
+      [[ $# -eq 9 && $2 == debian && $3 == -- && $4 == bash && $5 == -c && -n $6 && $7 == tinyllama-setup && $8 == full && $9 == no ]] || exit 98
       # Validate the string as shell source without executing its commands.
       bash -n -c "$6" || exit 99
     fi
@@ -158,6 +158,11 @@ find "$work/bin" "$work/fixture-local/bin" -type f -exec chmod +x {} +
 run_setup() {
   local guest=$1 login_status=$2 expected=$3 expected_trace=$4 actual=0
   shift 4
+  case "$guest" in
+    guest-update-fails|guest-install-fails|guest-download-fails|guest-installer-fails|guest-missing-binary|guest-empty-download)
+      set -- "$@" --allow-upstream-installer
+      ;;
+  esac
   : >"$work/trace"
   rm -f -- "$work/poll-count" "$work/server-start" "$work/server-stop"
   env -i HOME="$work/home" TMPDIR="$work/staging" PREFIX="$work/prefix" PATH="$work/bin:/usr/bin:/bin" \
@@ -195,7 +200,7 @@ list_failed() {
     ! grep -q 'ALL DONE' "$work/output"
 }
 
-printf '%s\n' '1..30'
+printf '%s\n' '1..33'
 check 1 'Debian setup failure propagates without claiming success' setup_failed
 check 2 'Successful setup retains the completion instructions' setup_succeeded
 check 3 'Modern lookup installs Debian when only a different alias exists' run_setup modern-missing 0 0 $'install:debian\nlogin:debian'
@@ -316,3 +321,14 @@ install_only_never_starts_server() {
 }
 check 29 'Install-only never starts the service or pulls the model' install_only_never_starts_server
 check 30 'Install-only still stops on an Ollama installer failure' run_setup guest-installer-fails 0 44 $'login:debian\napt-get:update --error-on=any\napt-get:install -y curl\ninstaller:fixture' --install-only
+unapproved_installer_stays_off() {
+  run_setup guest-unapproved 0 1 login:debian &&
+    grep -Fq 'review https://ollama.com/install.sh and rerun with --allow-upstream-installer' "$work/output"
+}
+check 31 'Missing Ollama does not run an unapproved upstream installer' unapproved_installer_stays_off
+check 32 'Existing Ollama does not require upstream approval' run_setup guest-cached 0 0 $'login:debian\nready-check:1'
+check_duplicate_approval() {
+  run_cli 2 --allow-upstream-installer --allow-upstream-installer &&
+    run_cli 2 --check --allow-upstream-installer
+}
+check 33 'Duplicate approval or approval with a check cannot trigger setup' check_duplicate_approval
