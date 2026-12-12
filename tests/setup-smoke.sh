@@ -201,7 +201,7 @@ list_failed() {
     ! grep -q 'ALL DONE' "$work/output"
 }
 
-printf '%s\n' '1..35'
+printf '%s\n' '1..39'
 check 1 'Debian setup failure propagates without claiming success' setup_failed
 check 2 'Successful setup retains the completion instructions' setup_succeeded
 check 3 'Modern lookup installs Debian when only a different alias exists' run_setup modern-missing 0 0 $'install:debian\nlogin:debian'
@@ -344,3 +344,27 @@ run_outside_termux() {
 }
 check 34 'Default setup rejects Linux without a Termux prefix before any command' run_outside_termux ""
 check 35 'Default setup does not fall back to a foreign dpkg on PATH' run_outside_termux "$work/home"
+mkdir "$work/bootstrap-bin" "$work/missing-bin"
+cat >"$work/bootstrap-bin/pkg" <<'FAKE'
+#!/usr/bin/bash
+printf 'pkg:%s\n' "$*" >>"$TINY_TEST_TRACE"
+case "$*" in
+  'update -y') [[ $TINY_TEST_PKG_CASE != update ]] || exit 51 ;;
+  'install -y proot-distro') [[ $TINY_TEST_PKG_CASE != install ]] || exit 52 ;;
+  *) exit 97 ;;
+esac
+FAKE
+chmod +x "$work/bootstrap-bin/pkg"
+run_bootstrap() {
+  local fixture=$1 expected=$2 clue=$3 expected_trace=$4 actual=0 bin="$work/bootstrap-bin"
+  if [[ $fixture == missing ]]; then bin="$work/missing-bin"; fi
+  : >"$work/trace"
+  env -i HOME="$work/home" PREFIX="$work/check-present" PATH="$bin" TINY_TEST_PKG_CASE="$fixture" \
+    TINY_TEST_TRACE="$work/trace" /usr/bin/bash "$script" >"$work/output" 2>&1 || actual=$?
+  [[ $actual -eq $expected && $(cat "$work/trace") == "$expected_trace" ]] &&
+    grep -Fq "$clue" "$work/output" && ! grep -Fq 'Checking if Debian is installed' "$work/output"
+}
+check 36 'Missing Termux pkg is reported before trying to bootstrap' run_bootstrap missing 1 'Termux pkg is unavailable' ""
+check 37 'Termux package refresh failure stops before installing PRoot-Distro' run_bootstrap update 51 'Could not refresh Termux package lists' 'pkg:update -y'
+check 38 'Termux package install failure preserves status without opening Debian' run_bootstrap install 52 'Could not install proot-distro' $'pkg:update -y\npkg:install -y proot-distro'
+check 39 'Successful pkg without a PRoot-Distro binary stops setup' run_bootstrap missing-binary 1 'still not on PATH' $'pkg:update -y\npkg:install -y proot-distro'
