@@ -85,11 +85,19 @@ setup_inside_debian() {
             exit 1
         fi
 
-        echo 'Updating Debian...'
-        apt update -y && apt upgrade -y
+        echo 'Refreshing Debian package lists...'
+        apt-get update --error-on=any || {
+            status=\$?
+            echo 'Error: Could not refresh Debian package lists.' >&2
+            exit \"\$status\"
+        }
 
         echo 'Installing curl...'
-        apt install -y curl
+        apt-get install -y curl || {
+            status=\$?
+            echo 'Error: Could not install curl in Debian.' >&2
+            exit \"\$status\"
+        }
 
         echo 'Installing Ollama via official script...'
         curl -fsSL https://ollama.com/install.sh | sh
