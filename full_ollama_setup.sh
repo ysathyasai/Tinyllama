@@ -27,16 +27,32 @@ check_termux_architecture() {
 
 # Function: Install proot-distro if missing
 install_proot_distro() {
+    local status
     echo "Checking if proot-distro is installed..."
-    if ! command -v proot-distro >/dev/null 2>&1; then
-        echo "Installing proot-distro..."
-        pkg update -y && pkg install -y proot-distro
-        if [ $? -ne 0 ]; then
-            echo "Error: Failed to install proot-distro."
-            exit 1
-        fi
-    else
+    if command -v proot-distro >/dev/null 2>&1; then
         echo "proot-distro is already installed."
+        return 0
+    fi
+
+    if ! command -v pkg >/dev/null 2>&1; then
+        echo 'Error: proot-distro is missing and Termux pkg is unavailable.' >&2
+        return 1
+    fi
+
+    echo "Installing proot-distro..."
+    pkg update -y || {
+        status=$?
+        echo 'Error: Could not refresh Termux package lists. Check the connection or repository and try again.' >&2
+        return "$status"
+    }
+    pkg install -y proot-distro || {
+        status=$?
+        echo 'Error: Could not install proot-distro through Termux pkg.' >&2
+        return "$status"
+    }
+    if ! command -v proot-distro >/dev/null 2>&1; then
+        echo 'Error: proot-distro is still not on PATH after installation.' >&2
+        return 1
     fi
 }
 
@@ -279,7 +295,7 @@ done
 echo "=== TinyLlama setup ($setup_mode) ==="
 
 check_termux_architecture || exit "$?"
-install_proot_distro
+install_proot_distro || exit "$?"
 install_debian || exit "$?"
 setup_inside_debian "$setup_mode" "$allow_upstream_installer" || {
     status=$?
