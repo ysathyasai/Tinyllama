@@ -17,21 +17,44 @@ install_proot_distro() {
     fi
 }
 
-# Function: Install Debian if not present
+# PRoot-Distro 4 lists available aliases; current releases can list installed names.
 install_debian() {
+    local help installed status
+    local prefix=${TERMUX__PREFIX:-${PREFIX:-}}
     echo "Checking if Debian is installed..."
-    proot-distro list | grep -q "$DISTRO_NAME"
+    if [[ -n "$prefix" && -d "$prefix/var/lib/proot-distro/installed-rootfs/$DISTRO_NAME" ]]; then
+        echo "Debian is already installed."
+        return 0
+    fi
 
-    if [ $? -ne 0 ]; then
-        echo "Debian not found. Installing Debian..."
-        proot-distro install $DISTRO_NAME
-        if [ $? -ne 0 ]; then
-            echo "Error: Failed to install Debian proot-distro."
-            exit 1
+    if help=$(proot-distro list --help 2>&1); then
+        if [[ "$help" == *--quiet* ]]; then
+            installed=$(proot-distro list --quiet) || {
+                status=$?
+                echo "Error: Could not list installed PRoot-Distro containers." >&2
+                return "$status"
+            }
+            if grep -Fxq -- "$DISTRO_NAME" <<< "$installed"; then
+                echo "Debian is already installed."
+                return 0
+            fi
+        elif [[ "$help" != *--verbose* || -z "$prefix" ]]; then
+            echo "Error: Could not determine whether Debian is installed." >&2
+            return 1
         fi
     else
-        echo "Debian is already installed."
+        status=$?
+        printf '%s\n' "$help" >&2
+        echo "Error: Could not inspect PRoot-Distro list options." >&2
+        return "$status"
     fi
+
+    echo "Debian not found. Installing Debian..."
+    proot-distro install "$DISTRO_NAME" || {
+        status=$?
+        echo "Error: Failed to install Debian proot-distro." >&2
+        return "$status"
+    }
 }
 
 # Function: Setup Ollama + TinyLlama inside Debian
@@ -83,7 +106,7 @@ setup_inside_debian() {
 echo "=== FULL AUTOMATED INSTALL: proot-distro + Debian + Ollama + TinyLlama ==="
 
 install_proot_distro
-install_debian
+install_debian || exit "$?"
 setup_inside_debian || {
     status=$?
     printf 'Error: Debian setup did not complete (exit %s).\n' "$status" >&2
