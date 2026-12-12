@@ -124,10 +124,28 @@ setup_inside_debian() {
             fi
         fi
 
-        echo 'Starting Ollama service...'
-        nohup ollama serve > /dev/null 2>&1 &
+        # Keep both the setup client and any new server on the same local endpoint.
+        export OLLAMA_HOST=127.0.0.1:11434
+        ollama_ready() {
+            timeout --kill-after=1s 2s ollama list >/dev/null 2>&1
+        }
 
-        sleep 5  # Wait for server to be ready
+        if ! ollama_ready; then
+            echo 'Starting Ollama service...'
+            nohup ollama serve > /dev/null 2>&1 &
+            ready=false
+            for ((attempt=1; attempt<=12; attempt++)); do
+                if ollama_ready; then
+                    ready=true
+                    break
+                fi
+                if ((attempt < 12)); then sleep 1; fi
+            done
+            if [[ \"\$ready\" != true ]]; then
+                echo 'Error: Ollama did not become ready on 127.0.0.1:11434; no model was downloaded.' >&2
+                exit 1
+            fi
+        fi
 
         echo 'Pulling TinyLlama model...'
         ollama pull tinyllama
