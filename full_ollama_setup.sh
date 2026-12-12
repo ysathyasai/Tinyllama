@@ -127,7 +127,7 @@ setup_inside_debian() {
         # Keep both the setup client and any new server on the same local endpoint.
         export OLLAMA_HOST=127.0.0.1:11434
         ollama_ready() {
-            timeout --kill-after=1s 2s ollama list >/dev/null 2>&1
+            local_models=\$(timeout --kill-after=1s 2s ollama list 2>/dev/null)
         }
 
         if ! ollama_ready; then
@@ -182,12 +182,23 @@ setup_inside_debian() {
             fi
         fi
 
-        echo 'Pulling TinyLlama model...'
-        ollama pull tinyllama
+        model_present=false
+        while read -r model_name _; do
+            if [[ \"\$model_name\" == tinyllama:latest ]]; then
+                model_present=true
+                break
+            fi
+        done <<< \"\$local_models\"
 
-        if [ \$? -ne 0 ]; then
-            echo 'Error: Failed to pull TinyLlama model.'
-            exit 1
+        if [[ \"\$model_present\" == true ]]; then
+            echo 'TinyLlama is already available locally; skipping the download.'
+        else
+            echo 'Pulling TinyLlama model...'
+            ollama pull tinyllama || {
+                status=\$?
+                echo 'Error: Failed to pull TinyLlama model.' >&2
+                exit \"\$status\"
+            }
         fi
 
         echo '✅ TinyLlama is installed inside Debian and ready to use!'
