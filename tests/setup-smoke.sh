@@ -5,7 +5,7 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 script=${1:-"$root/full_ollama_setup.sh"}
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-mkdir -p "$work/bin" "$work/home" "$work/prefix" "$work/fixture-local/bin" "$work/staging"
+mkdir -p "$work/bin" "$work/home" "$work/prefix/bin" "$work/fixture-local/bin" "$work/staging"
 bash -n "$script"
 
 cat >"$work/bin/proot-distro" <<'FAKE'
@@ -63,6 +63,7 @@ else
   printf '%s\n' aarch64
 fi
 FAKE
+ln -s "$work/bin/dpkg" "$work/prefix/bin/dpkg"
 cat >"$work/bin/uname" <<'FAKE'
 #!/usr/bin/env bash
 printf '%s\n' armv7l
@@ -200,7 +201,7 @@ list_failed() {
     ! grep -q 'ALL DONE' "$work/output"
 }
 
-printf '%s\n' '1..33'
+printf '%s\n' '1..35'
 check 1 'Debian setup failure propagates without claiming success' setup_failed
 check 2 'Successful setup retains the completion instructions' setup_succeeded
 check 3 'Modern lookup installs Debian when only a different alias exists' run_setup modern-missing 0 0 $'install:debian\nlogin:debian'
@@ -291,20 +292,21 @@ invalid_args_do_not_install() {
 check 24 'Help exits without checking or modifying the environment' help_is_read_only
 check 25 'Unexpected arguments cannot trigger installation' invalid_args_do_not_install
 for case_name in present bootstrap missing; do
-  mkdir "$work/check-$case_name"
+  mkdir -p "$work/check-$case_name/bin"
   cat >"$work/check-$case_name/dpkg" <<'FAKE'
 #!/usr/bin/bash
 [[ "$*" == '--print-architecture' ]] || exit 90
 printf '%s\n' aarch64
 FAKE
   chmod +x "$work/check-$case_name/dpkg"
+  ln -s ../dpkg "$work/check-$case_name/bin/dpkg"
 done
 ln -s "$work/inert/blocked" "$work/check-present/proot-distro"
 ln -s "$work/inert/blocked" "$work/check-bootstrap/pkg"
 run_host_check() {
   local fixture=$1 expected=$2 clue=$3 actual=0
   : >"$work/trace"
-  env -i HOME="$work/home" PREFIX="$work/prefix" PATH="$work/check-$fixture" TINY_TEST_TRACE="$work/trace" \
+  env -i HOME="$work/home" TERMUX__PREFIX="$work/check-$fixture" PATH="$work/check-$fixture" TINY_TEST_TRACE="$work/trace" \
     /usr/bin/bash "$script" --check >"$work/output" 2>&1 || actual=$?
   [[ $actual -eq $expected && ! -s "$work/trace" ]] &&
     grep -Fq 'Supported Termux package architecture: aarch64' "$work/output" &&
@@ -332,3 +334,13 @@ check_duplicate_approval() {
     run_cli 2 --check --allow-upstream-installer
 }
 check 33 'Duplicate approval or approval with a check cannot trigger setup' check_duplicate_approval
+run_outside_termux() {
+  local prefix=$1 actual=0
+  : >"$work/trace"
+  env -i HOME="$work/home" PREFIX="$prefix" PATH="$work/inert" TINY_TEST_TRACE="$work/trace" \
+    /usr/bin/bash "$script" >"$work/output" 2>&1 || actual=$?
+  [[ $actual -eq 1 && ! -s "$work/trace" ]] &&
+    grep -Fq 'Run this in Termux outside Debian.' "$work/output"
+}
+check 34 'Default setup rejects Linux without a Termux prefix before any command' run_outside_termux ""
+check 35 'Default setup does not fall back to a foreign dpkg on PATH' run_outside_termux "$work/home"

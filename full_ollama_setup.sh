@@ -3,8 +3,12 @@
 DISTRO_NAME="debian"
 
 check_termux_architecture() {
-    local arch
-    arch=$(dpkg --print-architecture) || {
+    local arch prefix=${TERMUX__PREFIX:-${PREFIX:-}}
+    if [[ "$prefix" != /* || "$prefix" == / || ! -x "$prefix/bin/dpkg" ]]; then
+        echo 'Error: Termux package tools not found in the Termux prefix. Run this in Termux outside Debian.' >&2
+        return 1
+    fi
+    arch=$("$prefix/bin/dpkg" --print-architecture) || {
         echo "Error: Could not determine the Termux package architecture." >&2
         return 1
     }
@@ -221,10 +225,6 @@ setup_inside_debian() {
 }
 
 check_host() {
-    if [[ -z ${TERMUX__PREFIX:-${PREFIX:-}} ]]; then
-        echo 'Error: No Termux prefix found; run this check in Termux outside Debian.' >&2
-        return 1
-    fi
     check_termux_architecture report || return "$?"
 
     if command -v proot-distro >/dev/null 2>&1; then
