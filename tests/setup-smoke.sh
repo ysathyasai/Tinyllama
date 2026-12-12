@@ -86,7 +86,7 @@ case "$*" in
 esac
 FAKE
 cp "$work/bin/apt" "$work/bin/pkg"
-for command in bash mktemp rm; do
+for command in bash mktemp rm tail; do
   ln -s "/usr/bin/$command" "$work/bin/$command"
 done
 cat >"$work/bin/curl" <<'FAKE'
@@ -117,7 +117,7 @@ if [[ $TINY_TEST_DISTRO == guest-installer-fails ]]; then exit 44; fi
 FAKE
 # No command in the fixture downloads, runs an installer, starts a model or mutates packages.
 printf '%s\n' '#!/usr/bin/env bash' 'exit 0' >"$work/bin/nohup"
-cp "$work/bin/nohup" "$work/bin/sleep"
+printf '%s\n' '#!/usr/bin/env bash' 'exec /usr/bin/sleep 0.01' >"$work/bin/sleep"
 cat >"$work/bin/timeout" <<'FAKE'
 #!/usr/bin/env bash
 [[ "$*" == '--kill-after=1s 2s ollama list' && ${OLLAMA_HOST:-} == 127.0.0.1:11434 ]] || exit 97
@@ -136,6 +136,14 @@ esac
 FAKE
 cat >"$work/fixture-local/bin/ollama" <<'FAKE'
 #!/usr/bin/env bash
+if [[ "$*" == 'serve' ]]; then
+  marker="${TINY_TEST_TRACE%/*}"
+  trap 'printf "stopped\n" >"$marker/server-stop"; exit 0' TERM
+  printf 'started\n' >"$marker/server-start"
+  printf 'synthetic server diagnostic\n' >&2
+  for ((tick=0; tick<1000; tick++)); do /usr/bin/sleep 0.01; done
+  exit 97
+fi
 printf 'ollama:%s\n' "$*" >>"$TINY_TEST_TRACE"
 [[ "$*" == 'pull tinyllama' ]]
 FAKE
@@ -144,7 +152,7 @@ find "$work/bin" "$work/fixture-local/bin" -type f -exec chmod +x {} +
 run_setup() {
   local guest=$1 login_status=$2 expected=$3 expected_trace=$4 actual=0
   : >"$work/trace"
-  rm -f -- "$work/poll-count"
+  rm -f -- "$work/poll-count" "$work/server-start" "$work/server-stop"
   env -i HOME="$work/home" TMPDIR="$work/staging" PREFIX="$work/prefix" PATH="$work/bin:/usr/bin:/bin" \
     OLLAMA_HOST=192.0.2.50:9999 TINY_TEST_DISTRO="$guest" TINY_TEST_TRACE="$work/trace" TINY_TEST_LOGIN_STATUS="$login_status" \
     bash "$script" >"$work/output" 2>&1 || actual=$?
@@ -180,7 +188,7 @@ list_failed() {
     ! grep -q 'ALL DONE' "$work/output"
 }
 
-printf '%s\n' '1..18'
+printf '%s\n' '1..20'
 check 1 'Debian setup failure propagates without claiming success' setup_failed
 check 2 'Successful setup retains the completion instructions' setup_succeeded
 check 3 'Modern lookup installs Debian when only a different alias exists' run_setup modern-missing 0 0 $'install:debian\nlogin:debian'
@@ -209,6 +217,21 @@ check 17 'Slow local Ollama must be ready before model pull' run_setup guest-del
 never_ready() {
   local trace='login:debian' i
   for ((i=1; i<=13; i++)); do trace+=$'\n'"ready-check:$i"; done
-  run_setup guest-never 0 1 "$trace" && grep -Fq 'did not become ready on 127.0.0.1:11434' "$work/output"
+  run_setup guest-never 0 1 "$trace" &&
+    grep -Fq 'did not become ready on 127.0.0.1:11434' "$work/output" &&
+    grep -Fq 'synthetic server diagnostic' "$work/output" &&
+    test "$(cat "$work/server-stop")" = stopped
 }
 check 18 'Timed-out readiness stops without downloading a model' never_ready
+owned_server_cleanup() {
+  run_setup guest-delayed 0 0 $'login:debian\nready-check:1\nready-check:2\nready-check:3\nollama:pull tinyllama' &&
+    test "$(cat "$work/server-start")" = started &&
+    test "$(cat "$work/server-stop")" = stopped &&
+    grep -Fq 'ollama serve' "$work/output"
+}
+existing_server_unchanged() {
+  run_setup guest-existing 0 0 $'login:debian\nready-check:1\nollama:pull tinyllama' &&
+    test ! -e "$work/server-start" && test ! -e "$work/server-stop"
+}
+check 19 'Setup stops only the Ollama server it starts' owned_server_cleanup
+check 20 'An existing ready Ollama server is left untouched' existing_server_unchanged

@@ -131,8 +131,43 @@ setup_inside_debian() {
         }
 
         if ! ollama_ready; then
-            echo 'Starting Ollama service...'
-            nohup ollama serve > /dev/null 2>&1 &
+            echo 'Starting a temporary Ollama service...'
+            server_log=\$(mktemp \"\${TMPDIR:-/tmp}/tinyllama-server.XXXXXXXX\") || exit 1
+            server_pid=
+            owned_server_running() {
+                local pid
+                for pid in \$(jobs -p); do
+                    if [[ \"\$pid\" == \"\$server_pid\" ]]; then return 0; fi
+                done
+                return 1
+            }
+            cleanup_server() {
+                local status=\$? step
+                if [[ -n \"\$server_pid\" ]]; then
+                    if owned_server_running; then
+                        kill -TERM -- \"\$server_pid\" 2>/dev/null || true
+                        for step in 1 2 3; do
+                            owned_server_running || break
+                            sleep 1
+                        done
+                        if owned_server_running; then
+                            kill -KILL -- \"\$server_pid\" 2>/dev/null || true
+                        fi
+                    fi
+                    wait \"\$server_pid\" 2>/dev/null || true
+                fi
+                if ((status != 0)) && [[ -s \"\$server_log\" ]]; then
+                    echo 'Recent output from the setup server:' >&2
+                    tail -n 20 -- \"\$server_log\" >&2
+                fi
+                rm -f -- \"\$server_log\"
+                return \"\$status\"
+            }
+            trap cleanup_server EXIT
+            trap 'exit 130' INT
+            trap 'exit 143' TERM
+            ollama serve > \"\$server_log\" 2>&1 &
+            server_pid=\$!
             ready=false
             for ((attempt=1; attempt<=12; attempt++)); do
                 if ollama_ready; then
@@ -177,4 +212,5 @@ echo "=== ✅ ALL DONE! ==="
 echo "TinyLlama is installed and ready to run inside Debian."
 echo "To use it, follow these steps:"
 echo "1️⃣ Start Debian:   proot-distro login debian"
-echo "2️⃣ Run inference:  ollama run tinyllama"
+echo "2️⃣ Start Ollama if it is not already running: ollama serve"
+echo "3️⃣ In another Debian session: ollama run tinyllama"
