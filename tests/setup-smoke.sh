@@ -20,7 +20,7 @@ case "$1:${2:-}" in
     ;;
   list:--quiet)
     case $TINY_TEST_DISTRO in
-      modern-installed|check-login|host-wrong|guest-wrong) printf '%s\n' ubuntu debian ;;
+      modern-installed|check-login|host-wrong|guest-*) printf '%s\n' ubuntu debian ;;
       modern-missing) printf '%s\n' debian-test ;;
       list-failure) exit 23 ;;
       *) exit 97 ;;
@@ -35,7 +35,7 @@ case "$1:${2:-}" in
       # Validate the string as shell source without executing its commands.
       bash -n -c "$6" || exit 99
     fi
-    if [[ $TINY_TEST_DISTRO == guest-wrong ]]; then
+    if [[ $TINY_TEST_DISTRO == guest-* ]]; then
       TINY_TEST_IN_GUEST=1 bash -c "$6"
       exit $?
     fi
@@ -48,7 +48,11 @@ cat >"$work/bin/dpkg" <<'FAKE'
 #!/usr/bin/env bash
 [[ $# -eq 1 && $1 == --print-architecture ]] || exit 97
 if [[ ${TINY_TEST_IN_GUEST:-0} == 1 ]]; then
-  printf '%s\n' armhf
+  if [[ $TINY_TEST_DISTRO == guest-wrong ]]; then
+    printf '%s\n' armhf
+  else
+    printf '%s\n' arm64
+  fi
 elif [[ $TINY_TEST_DISTRO == host-wrong ]]; then
   printf '%s\n' arm
 else
@@ -63,6 +67,19 @@ cat >"$work/bin/apt" <<'FAKE'
 #!/usr/bin/env bash
 printf '%s\n' 'unexpected-package-command' >>"$TINY_TEST_TRACE"
 exit 97
+FAKE
+cat >"$work/bin/apt-get" <<'FAKE'
+#!/usr/bin/env bash
+printf 'apt-get:%s\n' "$*" >>"$TINY_TEST_TRACE"
+case "$*" in
+  'update --error-on=any')
+    if [[ $TINY_TEST_DISTRO == guest-update-fails ]]; then exit 41; fi
+    ;;
+  'install -y curl')
+    if [[ $TINY_TEST_DISTRO == guest-install-fails ]]; then exit 42; fi
+    ;;
+  *) exit 97 ;;
+esac
 FAKE
 for command in pkg curl sh nohup sleep ollama; do
   cp "$work/bin/apt" "$work/bin/$command"
@@ -106,7 +123,7 @@ list_failed() {
     ! grep -q 'ALL DONE' "$work/output"
 }
 
-printf '%s\n' '1..9'
+printf '%s\n' '1..11'
 check 1 'Debian setup failure propagates without claiming success' setup_failed
 check 2 'Successful setup retains the completion instructions' setup_succeeded
 check 3 'Modern lookup installs Debian when only a different alias exists' run_setup modern-missing 0 0 $'install:debian\nlogin:debian'
@@ -120,3 +137,7 @@ check 8 'Unsupported Termux package architecture stops before setup' run_setup h
 grep -Fq 'requires 64-bit ARM Termux (found arm)' "$work/output"
 check 9 'Unsupported Debian architecture stops before apt' run_setup guest-wrong 0 1 login:debian
 grep -Fq 'requires an arm64 Debian guest' "$work/output"
+check 10 'Failed apt-get update stops before dependency install' run_setup guest-update-fails 0 41 $'login:debian\napt-get:update --error-on=any'
+grep -Fq 'Could not refresh Debian package lists' "$work/output"
+check 11 'Failed curl dependency install stops before the Ollama installer' run_setup guest-install-fails 0 42 $'login:debian\napt-get:update --error-on=any\napt-get:install -y curl'
+grep -Fq 'Could not install curl in Debian' "$work/output"
