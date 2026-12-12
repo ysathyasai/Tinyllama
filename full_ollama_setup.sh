@@ -61,7 +61,8 @@ install_debian() {
 setup_inside_debian() {
     echo "Starting Debian to install Ollama and TinyLlama..."
 
-    proot-distro login $DISTRO_NAME --shared-tmp -- bash -c "
+    # All setup commands run inside the guest; keep Termux's temp directory out of it.
+    proot-distro login "$DISTRO_NAME" -- bash -c "
         echo 'Updating Debian...'
         apt update -y && apt upgrade -y
 
