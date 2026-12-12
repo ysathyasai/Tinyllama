@@ -142,6 +142,16 @@ else
             echo 'Error: The Ollama installer download was empty.' >&2
             exit 1
         fi
+        if [[ -n $3 ]]; then
+            checksum=$(sha256sum < "$installer") || {
+                echo 'Error: Could not compute the Ollama installer SHA-256.' >&2
+                exit 1
+            }
+            if [[ ${checksum%% *} != "$3" ]]; then
+                echo 'Error: Ollama installer SHA-256 does not match; nothing was executed.' >&2
+                exit 1
+            fi
+        fi
         sh "$installer"
     ) || {
         status=$?
@@ -240,7 +250,7 @@ echo '✅ TinyLlama is installed inside Debian and ready to use!'
 echo 'You can now run inference using:'
 echo '   ollama run tinyllama'
 DEBIAN_SETUP
-    proot-distro login "$DISTRO_NAME" -- bash -c "$guest_script" tinyllama-setup "$1" "$2"
+    proot-distro login "$DISTRO_NAME" -- bash -c "$guest_script" tinyllama-setup "$1" "$2" "$3"
 }
 
 check_host() {
@@ -259,7 +269,7 @@ check_host() {
 
 usage() {
     printf '%s\n' \
-        'Usage: bash full_ollama_setup.sh [-h|--help|--check] or [--install-only] [--allow-upstream-installer]' \
+        'Usage: bash full_ollama_setup.sh [-h|--help|--check] or [--install-only] [--allow-upstream-installer] [--installer-sha256=HEX]' \
         '' \
         'Without arguments, set up Debian, Ollama, and TinyLlama in 64-bit ARM Termux.' \
         'Setup may install packages and download the model using the internet.' \
@@ -267,12 +277,14 @@ usage() {
         '  -h, --help  Show these instructions without doing any setup.' \
         '      --check Check host prerequisites without installing or downloading anything.' \
         '      --install-only Prepare Debian and Ollama but do not start a server or download TinyLlama.' \
-        '      --allow-upstream-installer Allow downloading and running the official unpinned script if Ollama is missing.'
+        '      --allow-upstream-installer Allow downloading and running the upstream script if Ollama is missing.' \
+        '      --installer-sha256=HEX Require a previously trusted 64-digit SHA-256 before running that script.'
 }
 
 # MAIN SCRIPT
 setup_mode=full
 allow_upstream_installer=no
+installer_sha256=
 if (( $# == 1 )) && [[ "$1" == -h || "$1" == --help ]]; then
     usage
     exit 0
@@ -289,18 +301,31 @@ for option in "$@"; do
         --allow-upstream-installer)
             if [[ "$allow_upstream_installer" == no ]]; then allow_upstream_installer=yes; continue; fi
             ;;
+        --installer-sha256=*)
+            proposed_sha=${option#*=}
+            if [[ -n "$installer_sha256" || ! "$proposed_sha" =~ ^[0-9a-fA-F]{64}$ ]]; then
+                echo 'Error: Specify exactly one 64-digit hexadecimal installer SHA-256.' >&2
+                exit 2
+            fi
+            installer_sha256=${proposed_sha,,}
+            continue
+            ;;
     esac
     echo 'Error: Unexpected setup arguments.' >&2
     usage >&2
     exit 2
 done
+if [[ -n "$installer_sha256" && "$allow_upstream_installer" != yes ]]; then
+    echo 'Error: --installer-sha256 requires --allow-upstream-installer.' >&2
+    exit 2
+fi
 
 echo "=== TinyLlama setup ($setup_mode) ==="
 
 check_termux_architecture || exit "$?"
 install_proot_distro || exit "$?"
 install_debian || exit "$?"
-setup_inside_debian "$setup_mode" "$allow_upstream_installer" || {
+setup_inside_debian "$setup_mode" "$allow_upstream_installer" "$installer_sha256" || {
     status=$?
     printf 'Error: Debian setup did not complete (exit %s).\n' "$status" >&2
     exit "$status"
